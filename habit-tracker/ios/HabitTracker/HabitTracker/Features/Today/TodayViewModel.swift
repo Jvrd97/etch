@@ -75,6 +75,7 @@ final class TodayViewModel: ObservableObject {
     static let relapseDetailsFailedMessage = "Не удалось сохранить подробности"
     static let entriesRefreshFailedMessage = "Список записей не обновился"
     static let deleteEntryFailedMessage = "Не удалось удалить запись"
+    static let editEntryFailedMessage = "Не удалось изменить запись"
     static let writeRefusedPrefix = "Не отправлено"
     // Zero of a count or of time spent is what a clean day records: saved over the tap, it would
     // quietly turn the relapse into one.
@@ -776,6 +777,84 @@ final class TodayViewModel: ObservableObject {
             await refreshStreak(categoryID: categoryID, api: api)
         }
         return true
+    }
+
+    // MARK: Editing a record of today
+
+    /// Edits a record of today: the row shows the new values at once and the PATCH goes out behind it.
+    /// Until the answer the edit is laid over every read of the day; a refusal puts the row back as it was
+    /// and says why. A row still waiting in the queue has nothing on the server to edit, and a number
+    /// field that holds no number sends nothing. True when the server took the edit.
+    @discardableResult
+    func editEntry(id: Int, values typed: [Int: String], notes: String) async -> Bool {
+        saveErrorMessage = nil
+        guard let original = serverEntries.first(where: { $0.id == id }), !original.isPending else { return false }
+        let fields = categories.first { $0.id == original.categoryId }?.fields ?? []
+        guard let values = Self.editedValues(typed, original: original.values, fields: fields) else { return false }
+        guard let api = apiProvider() else {
+            saveErrorMessage = Self.notConfiguredMessage
+            return false
+        }
+        let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        let note = trimmed.isEmpty ? nil : trimmed
+        // A nil note is "leave it" to PATCH; an emptied note is cleared with an empty one.
+        let sentNote = note ?? (original.notes == nil ? nil : "")
+        let edited = EntryDTO(
+            id: id, categoryId: original.categoryId, entryDate: original.entryDate, notes: note, values: values
+        )
+        lay(edited, afterRead: .max)
+        let answer: EntryDTO?
+        do {
+            answer = try await api.updateEntry(id: id, EntryUpdateDTO(entryDate: nil, notes: sentNote, values: values))
+        } catch let error as APIClientError {
+            saveErrorMessage = error.userMessage
+            answer = nil
+        } catch {
+            saveErrorMessage = Self.editEntryFailedMessage
+            answer = nil
+        }
+        // A newer edit or a delete of the row took over while this one was on its way: it is theirs now.
+        guard deliveredEntries.contains(where: { $0.entry == edited && $0.afterRead == .max }) else {
+            return answer != nil
+        }
+        if let answer {
+            lay(answer, afterRead: entriesReadsSent)
+        } else {
+            deliveredEntries.removeAll { $0.entry.id == id }
+            upsert(original)
+        }
+        cacheShownEntries(sentUnder: cache.scope)
+        if answer != nil, categories.first(where: { $0.id == original.categoryId })?.isAvoid == true {
+            await refreshStreak(categoryID: original.categoryId, api: api)
+        }
+        return answer != nil
+    }
+
+    /// The value list an edit sends: every value the record held, with the typed ones in place, a comma of
+    /// a number read as a point and an emptied field left out. PATCH replaces the whole list, so a value
+    /// the form has no field for goes back as it was. Nil when a number field holds no number.
+    static func editedValues(
+        _ typed: [Int: String], original: [EntryValueDTO], fields: [FieldDTO]
+    ) -> [EntryValueDTO]? {
+        var merged = Dictionary(original.map { ($0.fieldId, $0.value ?? "") }, uniquingKeysWith: { _, last in last })
+        for (fieldID, raw) in typed {
+            var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty, fields.first(where: { $0.id == fieldID })?.fieldType == .number {
+                text = text.replacingOccurrences(of: ",", with: ".")
+                guard Double(text) != nil else { return nil }
+            }
+            merged[fieldID] = text
+        }
+        return merged.filter { !$0.value.isEmpty }
+            .sorted { $0.key < $1.key }
+            .map { EntryValueDTO(fieldId: $0.key, value: $0.value) }
+    }
+
+    /// The entry is laid over every read of the day sent up to `afterRead`, and shown now.
+    private func lay(_ entry: EntryDTO, afterRead: Int) {
+        deliveredEntries.removeAll { $0.entry.id == entry.id }
+        deliveredEntries.append((afterRead: afterRead, entry: entry))
+        upsert(entry)
     }
 
     // MARK: Plus

@@ -2,6 +2,8 @@
 // summary: the day of one category behind a Today card, with its earlier days under it as a history — the quick-mark sets of the day (when a button answers for the category) above the day's records, a record deleted by swipe, a new record through the quick-entry sheet, and the buttons' totals re-read after anything that changed them
 // [review:need-review] PHASE-03/316
 // summary: PHASE-03/316 — a record's «ждёт» tag shows only when its save waits, not while it is merely on its way
+// [review:need-review] PHASE-03/318
+// summary: PHASE-03/318 — a tap on a saved record of today opens its quick edit
 import SwiftUI
 
 struct TodayDaySheet: View {
@@ -11,6 +13,7 @@ struct TodayDaySheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var adding = false
+    @State private var editing: EntryDTO?
     /// Earlier days of the category; nil until the read answers or when it fails.
     @State private var history: [HistoryDay]?
     @State private var historyLoaded = false
@@ -32,7 +35,7 @@ struct TodayDaySheet: View {
                             .listRowBackground(DS.Palette.card)
                     }
                     ForEach(entries) { entry in
-                        entryRow(entry)
+                        editableRow(entry)
                             .listRowBackground(DS.Palette.card)
                     }
                     .onDelete(perform: delete)
@@ -69,6 +72,11 @@ struct TodayDaySheet: View {
                     QuickEntrySheet(category: category, viewModel: viewModel)
                 }
             }
+            .sheet(item: $editing) { entry in
+                if let category = target.category {
+                    TodayEntryEditSheet(entry: entry, category: category, viewModel: viewModel)
+                }
+            }
             .onAppear { viewModel.saveErrorMessage = nil }
             .task {
                 history = await viewModel.historyDays(forCategory: target.categoryID)
@@ -97,6 +105,20 @@ struct TodayDaySheet: View {
                     .foregroundStyle(DS.Palette.textSecondary)
                     .listRowBackground(DS.Palette.card)
             }
+        }
+    }
+
+    /// A saved record of today opens its quick edit; a row still waiting in the queue has nothing to edit yet.
+    @ViewBuilder
+    private func editableRow(_ entry: EntryDTO) -> some View {
+        if entry.isPending || target.category == nil {
+            entryRow(entry)
+        } else {
+            Button { editing = entry } label: {
+                entryRow(entry).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("today.entry.\(entry.id)")
         }
     }
 

@@ -51,6 +51,8 @@ final class MockTodayAPI: TodayScreenAPI {
     /// Runs once inside the next categories read, before its answer: the load's own parent waits on the
     /// categories first, so holding them here never cancels the entries read beside it.
     var duringFetchCategories: (@MainActor () async -> Void)?
+    /// Runs once inside the next PATCH, before its answer: what the screen shows while the edit is on its way.
+    var duringUpdateEntry: (@MainActor () async -> Void)?
 
     func fetchCategories() async throws -> [CategoryDTO] {
         let answer = categoriesResult
@@ -149,6 +151,10 @@ final class MockTodayAPI: TodayScreenAPI {
 
     func updateEntry(id: Int, _ payload: EntryUpdateDTO) async throws -> EntryDTO {
         updatedEntries.append((id: id, payload: payload))
+        if let hook = duringUpdateEntry {
+            duringUpdateEntry = nil
+            await hook()
+        }
         guard let result = updateEntryResult else { throw APIClientError.invalidResponse }
         return try result.get()
     }
@@ -1582,5 +1588,124 @@ final class TodayViewModelTests: XCTestCase {
 
         XCTAssertTrue(saved)
         XCTAssertEqual(api.createdEntries.count, 1)
+    }
+
+    // MARK: Editing a record of today
+
+    private func loadedForEditing(_ api: MockTodayAPI) async -> TodayViewModel {
+        api.categoriesResult = .success([
+            makeCategory(id: 1, name: "Water", fields: [
+                makeNumberField(id: 10, name: "Glasses"), makeBooleanField(id: 11, name: "Cold"),
+            ])
+        ])
+        api.entriesResult = .success([
+            EntryDTO(id: 5, categoryId: 1, entryDate: Self.fixedToday, notes: "morning", values: [
+                EntryValueDTO(fieldId: 10, value: "2"), EntryValueDTO(fieldId: 11, value: "true"),
+            ])
+        ])
+        let viewModel = makeViewModel(api: api)
+        await viewModel.load()
+        return viewModel
+    }
+
+    func testAnEditIsOnScreenBeforeTheServerAnswers() async {
+        let api = MockTodayAPI()
+        let viewModel = await loadedForEditing(api)
+        var shownWhileSent: [EntryValueDTO]?
+        api.duringUpdateEntry = { shownWhileSent = viewModel.entries(forCategory: 1).first?.values }
+        api.updateEntryResult = .success(
+            EntryDTO(id: 5, categoryId: 1, entryDate: Self.fixedToday, notes: "morning", values: [
+                EntryValueDTO(fieldId: 10, value: "3.5"), EntryValueDTO(fieldId: 11, value: "true"),
+            ])
+        )
+
+        let sent = await viewModel.editEntry(id: 5, values: [10: "3,5", 11: "true"], notes: "morning")
+
+        XCTAssertTrue(sent)
+        XCTAssertEqual(shownWhileSent, [EntryValueDTO(fieldId: 10, value: "3.5"), EntryValueDTO(fieldId: 11, value: "true")])
+        XCTAssertEqual(api.updatedEntries.last?.id, 5)
+        XCTAssertEqual(
+            api.updatedEntries.last?.payload.values,
+            [EntryValueDTO(fieldId: 10, value: "3.5"), EntryValueDTO(fieldId: 11, value: "true")],
+            "PATCH replaces the whole list, so the untouched field goes back too"
+        )
+        XCTAssertNil(api.updatedEntries.last?.payload.entryDate, "an edit of today keeps the day")
+        XCTAssertEqual(viewModel.entries(forCategory: 1).first?.values.first?.value, "3.5")
+    }
+
+    func testARefusedEditPutsTheRowBackAndSaysWhy() async {
+        let api = MockTodayAPI()
+        let viewModel = await loadedForEditing(api)
+        api.updateEntryResult = .failure(APIClientError.invalidResponse)
+
+        let sent = await viewModel.editEntry(id: 5, values: [10: "7", 11: "true"], notes: "")
+
+        XCTAssertFalse(sent)
+        XCTAssertEqual(viewModel.entries(forCategory: 1).first?.values.first?.value, "2")
+        XCTAssertEqual(viewModel.entries(forCategory: 1).first?.notes, "morning")
+        XCTAssertNotNil(viewModel.saveErrorMessage)
+    }
+
+    func testAReadOfTheDayWhileTheEditIsOnItsWayDoesNotPutTheOldValuesBack() async {
+        let api = MockTodayAPI()
+        let viewModel = await loadedForEditing(api)
+        api.updateEntryResult = .success(
+            EntryDTO(id: 5, categoryId: 1, entryDate: Self.fixedToday, values: [EntryValueDTO(fieldId: 10, value: "4")])
+        )
+        var shownAfterRead: String?
+        api.duringUpdateEntry = {
+            await viewModel.reloadAfterMark(categoryID: 1)
+            shownAfterRead = viewModel.entries(forCategory: 1).first?.values.first?.value
+        }
+
+        await viewModel.editEntry(id: 5, values: [10: "4", 11: ""], notes: "")
+
+        XCTAssertEqual(shownAfterRead, "4", "the read sent before the answer still holds the old row")
+        XCTAssertEqual(viewModel.entries(forCategory: 1).first?.values, [EntryValueDTO(fieldId: 10, value: "4")])
+    }
+
+    func testAnEmptiedNoteIsClearedOnTheServerAndAnUntouchedOneIsNotSent() async {
+        let api = MockTodayAPI()
+        let viewModel = await loadedForEditing(api)
+        api.updateEntryResult = .success(
+            EntryDTO(id: 5, categoryId: 1, entryDate: Self.fixedToday, values: [EntryValueDTO(fieldId: 10, value: "2")])
+        )
+
+        await viewModel.editEntry(id: 5, values: [10: "2"], notes: "  ")
+
+        XCTAssertEqual(api.updatedEntries.last?.payload.notes, "")
+        XCTAssertNil(viewModel.entries(forCategory: 1).first?.notes)
+    }
+
+    func testANumberFieldThatHoldsNoNumberSendsNothing() async {
+        let api = MockTodayAPI()
+        let viewModel = await loadedForEditing(api)
+
+        let sent = await viewModel.editEntry(id: 5, values: [10: "два"], notes: "")
+
+        XCTAssertFalse(sent)
+        XCTAssertTrue(api.updatedEntries.isEmpty)
+        XCTAssertEqual(viewModel.entries(forCategory: 1).first?.values.first?.value, "2")
+    }
+
+    func testARowStillWaitingInTheQueueIsNotEdited() async {
+        let api = MockTodayAPI()
+        let viewModel = await loadedForEditing(api)
+
+        let sent = await viewModel.editEntry(id: -1, values: [10: "1"], notes: "")
+
+        XCTAssertFalse(sent)
+        XCTAssertTrue(api.updatedEntries.isEmpty)
+    }
+
+    func testEditedValuesReadACommaAsAPointAndLeaveAnEmptiedFieldOut() {
+        let fields = [makeNumberField(id: 10, name: "Glasses"), makeBooleanField(id: 11, name: "Cold")]
+        let original = [EntryValueDTO(fieldId: 10, value: "2"), EntryValueDTO(fieldId: 99, value: "kept")]
+
+        XCTAssertEqual(
+            TodayViewModel.editedValues([10: " 1,5 ", 11: ""], original: original, fields: fields),
+            [EntryValueDTO(fieldId: 10, value: "1.5"), EntryValueDTO(fieldId: 99, value: "kept")]
+        )
+        XCTAssertNil(TodayViewModel.editedValues([10: "1.5.2"], original: original, fields: fields))
     }
 }
