@@ -1,3 +1,20 @@
+# etch — a tracker for habits, health and a journal
+
+**English summary** · the detailed docs below are in Russian.
+
+Track anything without new tables: you define categories and their fields (EAV data model), log entries and journal notes, and get daily summaries. One FastAPI + PostgreSQL backend serves a web app and native iOS and Mac apps; on iOS a tap shows on screen at once and the write goes out behind it through an outbox.
+
+| | |
+|---|---|
+| Clients | Web (Next.js 16, React 19), iOS, Mac |
+| Backend | Python, FastAPI, SQLAlchemy 2.0 async, PostgreSQL 16, Alembic |
+| History | 487 commits, ~330 test files |
+| Workflow | Built with a swarm of coding agents on tickets ([`bashs/SWARM.md`](bashs/SWARM.md)) |
+
+Run the backend: `cd habit-tracker && docker compose up -d --build` (details below).
+
+---
+
 # 📊 Habit Tracker - Персональный трекер привычек
 
 > Мощная альтернатива Excel для отслеживания привычек, здоровья и жизни с поддержкой AI
