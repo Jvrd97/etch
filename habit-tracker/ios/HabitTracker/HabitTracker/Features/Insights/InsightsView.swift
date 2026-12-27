@@ -59,7 +59,7 @@ struct InsightsView: View {
         switch viewModel.analysisState {
         case .running:
             NeonLoader(label: "Анализирую период…")
-                .frame(height: 120)
+                .frame(minHeight: 120)
         case .notConfigured:
             notConfiguredHint
         case .failure(let message):
@@ -114,12 +114,12 @@ struct InsightsView: View {
         switch viewModel.historyState {
         case .idle, .loading:
             NeonLoader(label: "Загружаю")
-                .frame(height: 160)
+                .frame(minHeight: 160)
         case .failure(let message):
             DSErrorState(message: message) {
                 Task { await viewModel.load() }
             }
-            .frame(height: 220)
+            .frame(minHeight: 220)
         case .loaded:
             historyList
         }
@@ -171,7 +171,7 @@ struct InsightHistoryRow: View {
                         .font(DS.Typography.card)
                         .foregroundStyle(DS.Palette.lime)
                     Spacer()
-                    Text(report.createdAt)
+                    Text(ValueText.moment(report.createdAt))
                         .font(DS.Typography.caption)
                         .foregroundStyle(DS.Palette.textSecondary)
                 }

@@ -967,7 +967,6 @@ Avoid-стрик карточка «N дней чистый» на экране 
 - `HabitTracker/App/RootView.swift`, `Features/Dashboard/DashboardView.swift`, `Features/Day/DayView.swift` (mod) — утром экраны перечитывают новый день.
 - `HabitTracker/Features/Charts/{ChartsView,ChartsViewModel}.swift` (mod) — возврат из графика ничего не читает.
 - `HabitTrackerTests/{WorkoutPlanTests,EtchRefreshTests}.swift` (mod) — медленные ответы, обрыв, чужой список, столбики «Сегодня».
-||||||| 3585f4a
 
 ## 2026-12-27 — слияние #329 с #327 и #328
 
@@ -991,3 +990,25 @@ Avoid-стрик карточка «N дней чистый» на экране 
 - `HabitTrackerTests/{ChatTurnTests,ChatViewModelTests,ChatMarkdownTests,VoiceTextTests,DailySummaryViewModelTests}.swift` (mod).
 
 Весь набор: 1423, 0 падений. В симуляторе с поддельным сервером: повтор после обрыва не отправил вопрос второй раз, запертый разговор открылся сам, черновик чата и рассказ дня пережили настоящий замок Face ID после пяти минут в фоне. Не проверено: живой микрофон, распознавание чисел на телефоне, VoiceOver на слух.
+
+## 2026-12-27 — PHASE-03/327, PHASE-03/328: круг 3 после ревью
+
+- `HabitTracker/Features/Training/WorkoutStore.swift` (new, был `WorkoutTicks.swift`) — одно знание о плане и неотправленных подходах на все вкладки, ключ — сервер и день.
+- `HabitTracker/Features/Training/WorkoutPlanViewModel.swift` (mod) — «Закончил», «Пропустить» и правка не ложатся на план, которого человек не видел; отметки двух вкладок складываются; другой сервер — другая тренировка.
+- `HabitTracker/App/ReturnWatch.swift` (new); `RootView`, `TodayView`, `DashboardView`, `DayView` (mod) — перечитывание только после настоящего фона.
+- `HabitTracker/Shared/ValueText.swift` (new); `TableView`, `TableGrid`, `TableViewModel`, `EntryEditView`, `EntriesView`, `QuickMarkWording`, `PlanFactLogic`, `DayFormat` (mod) — числа с запятой, «да»/«нет», даты словами, имена полей вместо номеров.
+- `HabitTracker/Features/Today/TodayViewModel.swift` (mod) — кольцо нового дня не рисуется по вчерашним записям.
+- `HabitTracker/DesignSystem/DesignSystem.swift` (mod) — отступы внутри лаймовой кнопки.
+- `OfflineBanner`, `SettingsView`, `JournalView`, `CategoriesViewModel`, `WorkoutFormat`, `WorkoutPlanView` (mod) — слова по-русски, лист тренировки тянется вниз.
+- Тесты: `WorkoutPlanTests`, `EtchRefreshTests`, `TableViewModelTests`, `CacheFirstScreensTests`, `DayLogicTests`, `TodayDetailViewModelsTests` (mod).
+
+Живой замер на своём сервере: холодный старт и возврат из фона — каждый запрос один раз. 7 намеренных поломок, все пойманы. Не проверено: устройство, VoiceOver.
+- `DSIconTile`, `WorkoutPlanCard`, `DayView`, `InsightsView`, `WorkoutPlanView` (mod) — при крупном шрифте значок не вылезает из плитки, пустой экран не налезает на карточки.
+
+## 2026-12-27 — PHASE-03/327, PHASE-03/328: круг 4 после ревью
+
+- `WorkoutPlanViewModel.swift` (mod) — своя тренировка на пустой день снова сохраняется; снятые отметки названы, а не пропадают молча; подбор и перечитывание привязаны к серверу; чужие ждущие отметки не вызывают лишних чтений.
+- `DayView.swift` (mod) — «потянуть вниз» перечитывает и тренировку.
+- `ValueText.swift`, `RolesView`, `RolesFormat`, `GoalsView`, `JournalView`, `InsightsView`, `DayFormat` (mod) — даты и квартал словами.
+- Тесты: `WorkoutPlanTests` (+4, сначала падали), `EtchRefreshTests` (+1), `RolesFormatTests` (mod).
+- Под сервер #325 круга 3: правка тренировки, законченной на другом устройстве (409), говорит об этом и перечитывает план. `RoleRulesView` — дата словами; `project.yml` — версия 1.1.

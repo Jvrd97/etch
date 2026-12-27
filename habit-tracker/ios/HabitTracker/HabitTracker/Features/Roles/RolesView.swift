@@ -154,7 +154,7 @@ private struct RoleSummaryCard: View {
             HStack(alignment: .firstTextBaseline) {
                 RolesCardTitle(text: "Роли за период")
                 Spacer()
-                RolesSecondaryText("\(summary.dateFrom) — \(summary.dateTo)")
+                RolesSecondaryText(ValueText.span(summary.dateFrom, summary.dateTo))
             }
             if summary.totalMinutes == 0 {
                 Text(RolesFormat.summaryEmptyText)
@@ -240,7 +240,7 @@ private struct RoleDayCard: View {
         Card {
             VStack(alignment: .leading, spacing: DS.Spacing.md) {
                 HStack(alignment: .firstTextBaseline) {
-                    RolesCardTitle(text: "Роли · \(day.workDay)")
+                    RolesCardTitle(text: "Роли · \(ValueText.day(day.workDay))")
                     Spacer()
                     RolesSecondaryText("всего \(RolesFormat.minutes(day.totalMinutes))")
                 }

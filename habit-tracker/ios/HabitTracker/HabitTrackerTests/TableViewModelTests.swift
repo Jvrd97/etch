@@ -7,6 +7,7 @@ import XCTest
 final class MockTableAPI: TableAPI {
     var tableResults: [Result<TableResponseDTO, Error>] = []
     var entriesResult: Result<[EntryDTO], Error> = .success([])
+    var categories: [CategoryDTO] = []
     private(set) var tableRanges: [(from: String, to: String)] = []
     private(set) var entriesQueries: [(categoryId: Int, date: String)] = []
 
@@ -22,6 +23,8 @@ final class MockTableAPI: TableAPI {
         entriesQueries.append((categoryId: categoryId, date: date))
         return try entriesResult.get()
     }
+
+    func fetchCategories() async throws -> [CategoryDTO] { categories }
 }
 
 @MainActor
@@ -164,23 +167,41 @@ final class TableViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.loadOlderErrorMessage, "Сервер не принял ключ (401)")
     }
 
-    func testFetchCellEntriesQueriesCategoryAndDate() async throws {
+    func testTheSheetNamesTheFieldsBehindACell() async throws {
+        func field(_ id: Int, _ name: String, _ type: FieldTypeDTO, order: Int) -> FieldDTO {
+            FieldDTO(id: id, name: name, fieldType: type, isRequired: false, defaultValue: nil, options: nil, order: order)
+        }
         let api = MockTableAPI()
+        api.categories = [CategoryDTO(
+            id: 1, name: "Бег", icon: nil, color: nil, displayMode: "form", isActive: true,
+            fields: [field(11, "Устал", .boolean, order: 2), field(10, "Км", .number, order: 1)]
+        )]
         api.entriesResult = .success([
-            EntryDTO(
-                id: 7,
-                categoryId: 1,
-                entryDate: "2026-07-23",
-                values: [EntryValueDTO(fieldId: 10, value: "20")]
-            )
+            EntryDTO(id: 7, categoryId: 1, entryDate: "2026-07-23", values: [
+                EntryValueDTO(fieldId: 12, value: "старое"), EntryValueDTO(fieldId: 11, value: "true"), EntryValueDTO(fieldId: 10, value: "7.4"),
+            ]),
         ])
 
         let viewModel = makeViewModel(api: api)
-        let entries = try await viewModel.fetchCellEntries(categoryId: 1, date: "2026-07-23")
+        let records = try await viewModel.fetchCellRecords(categoryId: 1, date: "2026-07-23")
 
         XCTAssertEqual(api.entriesQueries.count, 1)
         XCTAssertEqual(api.entriesQueries[0].categoryId, 1)
         XCTAssertEqual(api.entriesQueries[0].date, "2026-07-23")
-        XCTAssertEqual(entries.map(\.id), [7])
+        XCTAssertEqual(records.map(\.id), [7])
+        XCTAssertEqual(records[0].lines.map(\.name), ["Км", "Устал", "Удалённое поле"])
+        XCTAssertEqual(records[0].lines.map(\.value), ["7,4", "да", "старое"])
+    }
+
+    func testValuesReadAsAPersonWritesThem() {
+        XCTAssertEqual(ValueText.value("1.97", type: .number), "1,97")
+        XCTAssertEqual(ValueText.value("0.30000000000000004", type: .number), "0,3")
+        XCTAssertEqual(ValueText.value("12000", type: .number), "12000")
+        XCTAssertEqual(ValueText.value("false", type: .boolean), "нет")
+        XCTAssertEqual(ValueText.value("5400", type: .duration), "1 ч 30 мин")
+        XCTAssertEqual(ValueText.value("легко", type: .select), "легко")
+        XCTAssertEqual(ValueText.value(nil, type: .number), "—")
+        XCTAssertEqual(ValueText.day("2026-12-27", today: "2026-12-27"), "27 дек, вс")
+        XCTAssertEqual(ValueText.day("2025-12-27", today: "2026-12-27"), "27 дек 2025")
     }
 }

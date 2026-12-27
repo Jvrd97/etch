@@ -104,7 +104,7 @@ struct EntriesView: View {
         } else {
             List {
                 ForEach(viewModel.groupedByDate, id: \.date) { group in
-                    Section(group.date) {
+                    Section(DayFormat.title(of: group.date)) {
                         ForEach(group.entries) { entry in
                             entryRow(entry)
                         }
@@ -122,7 +122,7 @@ struct EntriesView: View {
             viewModel.beginEditing(entry)
         } label: {
             VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-                Text(category?.name ?? "Category \(entry.categoryId)")
+                Text(category?.name ?? "Удалённая категория")
                     .font(DS.Typography.card)
                     .foregroundStyle(DS.Palette.textPrimary)
                 Text(EntrySummary.line(for: entry, category: category))

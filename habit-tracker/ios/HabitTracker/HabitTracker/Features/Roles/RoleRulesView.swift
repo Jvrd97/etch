@@ -134,7 +134,7 @@ private struct RuleFormCard: View {
                             RolesSecondaryText($0)
                         }
                         ForEach(Array(run.examples.enumerated()), id: \.offset) { _, example in
-                            RolesSecondaryText("\(example.workDay) · \(example.label)", color: DS.Palette.textDisabled)
+                            RolesSecondaryText("\(ValueText.day(example.workDay)) · \(example.label)", color: DS.Palette.textDisabled)
                         }
                     }
                     .accessibilityIdentifier("rules.dry-run-result")

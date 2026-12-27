@@ -63,9 +63,9 @@ enum CategoryValidationError: Equatable {
         case .emptyName:
             return "У категории должно быть название"
         case .fieldEmptyName(let index):
-            return "Field \(index + 1) needs a name"
+            return "Назовите поле \(index + 1)"
         case .selectWithoutOptions(let index):
-            return "Field \(index + 1) is a select and needs at least one option"
+            return "Полю \(index + 1) нужен хотя бы один вариант выбора"
         }
     }
 }

@@ -40,6 +40,7 @@ struct WorkoutPlanView: View {
                 .padding(DS.Spacing.lg)
             }
             .scrollDismissesKeyboard(.interactively)
+            .refreshable { await model.show(date: model.date) }
             .dsScreenBackground()
             .navigationTitle(model.date.isEmpty ? "Тренировка" : TodayDateText.dayMonth(model.date))
             .navigationBarTitleDisplayMode(.inline)
@@ -83,7 +84,7 @@ struct WorkoutPlanView: View {
 
     private var proposing: some View {
         VStack(spacing: DS.Spacing.lg) {
-            NeonLoader(label: "AI смотрит на сон, пульс и прошлые тренировки").frame(height: 160)
+            NeonLoader(label: "AI смотрит на сон, пульс и прошлые тренировки").frame(minHeight: 160)
             Text("Обычно это занимает до минуты. Экран можно закрыть.")
                 .font(DS.Typography.caption)
                 .foregroundStyle(DS.Palette.textSecondary)
@@ -96,7 +97,7 @@ struct WorkoutPlanView: View {
 
     private var ask: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.lg) {
-            Text("Что сегодня?")
+            Text("Что потренировать?")
                 .font(DS.Typography.h1)
                 .foregroundStyle(DS.Palette.textPrimary)
             askForm

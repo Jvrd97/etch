@@ -114,11 +114,6 @@ enum PlanFactLogic {
 
     // MARK: Texts
 
-    /// "300", "3.5": no trailing ".0".
-    static func numberText(_ number: Double) -> String {
-        number == number.rounded() && abs(number) < 1e15 ? String(Int(number)) : String(number)
-    }
-
     /// Whole seconds as "1 ч 20 мин", "45 мин", "2 ч".
     static func durationText(seconds: Double) -> String {
         let total = max(0, Int(seconds.rounded()))
@@ -136,12 +131,13 @@ enum PlanFactLogic {
         if fieldType == "duration" {
             return Double(raw).map { durationText(seconds: $0) } ?? raw
         }
-        guard let unit, !unit.isEmpty else { return raw }
-        return "\(raw) \(unit)"
+        let text = fieldType == "number" ? Double(raw).map(ValueText.number) ?? raw : raw
+        guard let unit, !unit.isEmpty else { return text }
+        return "\(text) \(unit)"
     }
 
     private static func bareAmount(_ facts: PlanItemFactsDTO, _ amount: Double) -> String {
-        facts.link.fieldType == "duration" ? durationText(seconds: amount) : numberText(amount)
+        facts.link.fieldType == "duration" ? durationText(seconds: amount) : ValueText.number(amount)
     }
 
     private static func amountText(_ facts: PlanItemFactsDTO, _ amount: Double) -> String {

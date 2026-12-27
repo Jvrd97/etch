@@ -10,12 +10,7 @@ enum QuickMarkWording {
     /// The number under a button's label, '' when it has none. A zero is a claim about the day
     /// ("я выпил ноль"), and a button nobody pressed has not made it.
     static func formatTotal(_ total: Double?) -> String {
-        guard let total else { return "" }
-        let rounded = (total * 1_000).rounded() / 1_000
-        if rounded == rounded.rounded() {
-            return String(Int(rounded))
-        }
-        return String(rounded)
+        total.map(ValueText.number) ?? ""
     }
 
     static func heading(forKind kind: String) -> String {

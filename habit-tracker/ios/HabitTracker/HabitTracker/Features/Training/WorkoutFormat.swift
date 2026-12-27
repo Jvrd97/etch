@@ -6,7 +6,8 @@ enum WorkoutFormat {
     static let notConfiguredMessage = "Укажите адрес сервера: «Ещё» → «Настройки»"
     static let progressWaitsMessage = "Нет связи. Отметки на экране, отправлю при следующем нажатии."
     static let progressRefusedMessage = "План изменился на другом устройстве. Отметьте подходы ещё раз."
-    static let proposalCutMessage = "Связь прервалась. Если AI успел закончить, план появится здесь сам."
+    static let finishedElsewhereMessage = "Тренировка уже закончена. Верните её в работу, чтобы менять."
+    static let proposalCutMessage = "Связь прервалась. Если AI успел закончить, план уже на сервере: потяните экран вниз."
 
     /// «3 × 6-8 · 40 кг».
     static func line(sets: Int, reps: String, weightKg: Double?) -> String {

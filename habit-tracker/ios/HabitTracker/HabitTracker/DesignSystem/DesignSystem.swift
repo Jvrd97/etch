@@ -164,9 +164,11 @@ struct DSSectionHeader: View {
 
 /// The emoji of a category on a tile of its own colour; without an emoji, the first letter of its name.
 struct DSIconTile: View {
-    let icon: String?
-    let name: String
+    var icon: String?
+    var name = ""
     var colorHex: String?
+    /// An SF Symbol instead of the category's own sign.
+    var systemImage: String?
 
     @ScaledMetric(relativeTo: .body) private var side: CGFloat = 40
     private static let maxSide: CGFloat = 56
@@ -176,12 +178,17 @@ struct DSIconTile: View {
 
     var body: some View {
         let size = min(side, Self.maxSide)
-        Text(icon.flatMap { $0.isEmpty ? nil : $0 } ?? String(name.prefix(1)).uppercased())
+        sign
             .font(.system(size: size * 0.48, weight: .semibold))
             .foregroundStyle(tileColor)
             .frame(width: size, height: size)
             .background(tileColor.opacity(Self.tint), in: RoundedRectangle(cornerRadius: DS.Radius.chip, style: .continuous))
             .accessibilityHidden(true)
+    }
+
+    private var sign: Text {
+        if let systemImage { return Text(Image(systemName: systemImage)) }
+        return Text(icon.flatMap { $0.isEmpty ? nil : $0 } ?? String(name.prefix(1)).uppercased())
     }
 }
 
@@ -248,6 +255,8 @@ struct LimeButtonStyle: ButtonStyle {
         configuration.label
             .font(DS.Typography.card)
             .foregroundStyle(prominent ? Color.black : DS.Palette.lime)
+            // Inside the frame: a button as wide as its words keeps them off its edges.
+            .padding(.horizontal, DS.Spacing.lg)
             .frame(maxWidth: .infinity)
             .padding(.vertical, DS.Spacing.md)
             .background(

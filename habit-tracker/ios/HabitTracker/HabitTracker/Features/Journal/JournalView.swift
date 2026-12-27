@@ -100,7 +100,7 @@ struct JournalRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.sm) {
             HStack {
-                Text(entry.entryDate)
+                Text(ValueText.day(entry.entryDate))
                     .font(DS.Typography.caption)
                     .foregroundStyle(DS.Palette.textSecondary)
                 Spacer()
@@ -163,7 +163,7 @@ struct JournalComposeView: View {
                 }
                 .listRowBackground(DS.Palette.card)
                 Section("Метки") {
-                    TextField("comma, separated, tags", text: $viewModel.draftTags)
+                    TextField("через запятую: работа, спорт", text: $viewModel.draftTags)
                         .autocorrectionDisabled()
                 }
                 .listRowBackground(DS.Palette.card)

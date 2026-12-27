@@ -11,7 +11,6 @@ import UIKit
 struct DayView: View {
     @StateObject private var viewModel: DayViewModel
     @StateObject private var workout = WorkoutPlanViewModel.live()
-    @Environment(\.scenePhase) private var scenePhase
 
     /// The model builds its client with `.live()`.
     init() {
@@ -20,12 +19,6 @@ struct DayView: View {
 
     init(viewModel: DayViewModel) {
         _viewModel = StateObject(wrappedValue: viewModel)
-    }
-
-    /// SwiftUI walks `.background` → `.inactive` → `.active`, so "back from the background" is
-    /// "became active"; a pass through the Control Center re-reads too, and that is harmless.
-    static func shouldReread(from old: ScenePhase, to new: ScenePhase) -> Bool {
-        new == .active && old != .active
     }
 
     var body: some View {
@@ -60,8 +53,7 @@ struct DayView: View {
         .dsScreenBackground()
         .onAppear { viewModel.showCached() }
         .task { await viewModel.appear() }
-        .onChange(of: scenePhase) { old, new in
-            guard Self.shouldReread(from: old, to: new) else { return }
+        .onReturnFromBackground {
             Task { await viewModel.rereadInPlace() }
             if let day = viewModel.detail?.day.date { Task { await workout.follow(day: day) } }
         }
@@ -110,7 +102,11 @@ struct DayView: View {
             .padding(DS.Spacing.lg)
         }
         .scrollDismissesKeyboard(.interactively)
-        .refreshable { await viewModel.rereadInPlace(reportingFailure: true) }
+        .refreshable {
+            async let dayRead: Void = viewModel.rereadInPlace(reportingFailure: true)
+            async let workoutRead: Void = workout.show(date: detail.day.date)
+            _ = await (dayRead, workoutRead)
+        }
     }
 }
 
@@ -202,7 +198,7 @@ private struct DayPlanSection: View {
                 systemImage: "list.bullet.rectangle",
                 message: "На этот день план ещё не собран. План создаёт веб-версия или агент."
             )
-            .frame(height: 220)
+            .frame(minHeight: 220)
         }
     }
 }
@@ -329,7 +325,7 @@ private struct PlanFactCard: View {
         return HStack(spacing: DS.Spacing.sm) {
             Text(PlanFactLogic.valueText(fieldType: link.fieldType, raw: raw, unit: link.unit))
                 .foregroundStyle(DS.Palette.textPrimary)
-            Text(entry.entryDate).foregroundStyle(DS.Palette.textDisabled)
+            Text(ValueText.day(entry.entryDate)).foregroundStyle(DS.Palette.textDisabled)
             Spacer()
             if link.state == "ok" {
                 Button("Исправить") { startCorrection(entry, raw: raw) }

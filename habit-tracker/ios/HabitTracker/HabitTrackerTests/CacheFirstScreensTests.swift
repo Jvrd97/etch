@@ -598,6 +598,23 @@ final class CacheFirstScreensTests: XCTestCase {
         XCTAssertEqual(ScriptedURLProtocol.paths.filter { $0 == "/entries" }.count, before + 1)
     }
 
+    func testRecordsOfYesterdayDoNotCountForTheNewDay() {
+        clock.now = Self.beforeMidnight
+        store.save(
+            TodaySnapshot(
+                categories: [category(id: 1)], entries: [EntryDTO(id: 5, categoryId: 1, entryDate: Self.today, values: [])],
+                streaks: [:], day: Self.today
+            ),
+            forKey: TodayViewModel.cacheKey, updatedAt: clock.now
+        )
+        let screen = todayScreen()
+        screen.showCached()
+        XCTAssertEqual(screen.progress.done, 1)
+
+        clock.now += 15
+        XCTAssertEqual(screen.progress.done, 0, "the ring of the new day is drawn from yesterday's records")
+    }
+
     func testDayReadsAgainPastMidnightHoweverRecentTheCopy() async throws {
         clock.now = Self.beforeMidnight
         ScriptedURLProtocol.reset(answers: ["/day": try json(DayFixtures.day(date: Self.today))])
@@ -695,6 +712,7 @@ private final class RangeTableAPI: TableAPI {
     }
 
     func fetchEntries(categoryId: Int, date: String) async throws -> [EntryDTO] { [] }
+    func fetchCategories() async throws -> [CategoryDTO] { [] }
 }
 
 /// A table read whose first answer waits for the test; later reads answer `next` at once.
@@ -710,6 +728,7 @@ private final class GatedTableAPI: TableAPI {
     }
 
     nonisolated func fetchEntries(categoryId: Int, date: String) async throws -> [EntryDTO] { [] }
+    nonisolated func fetchCategories() async throws -> [CategoryDTO] { [] }
 
     private func answer() async -> TableResponseDTO {
         if didHold { return next }

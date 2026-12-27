@@ -532,9 +532,10 @@ final class TodayViewModel: ObservableObject {
         _ = await readTable(api: api, range: usageWindow())
     }
 
-    /// How much of the day is recorded, from what is on screen.
+    /// How much of the day is recorded, from what is on screen. Until the morning read is answered the
+    /// screen still holds yesterday's records: they say nothing about today.
     var progress: TodayProgress {
-        TodayProgress(categories: categories, entries: todayEntries)
+        TodayProgress(categories: categories, entries: shownDay == todayString ? todayEntries : [])
     }
 
     private func previousUsage() -> [Int: CategoryUsage]? {

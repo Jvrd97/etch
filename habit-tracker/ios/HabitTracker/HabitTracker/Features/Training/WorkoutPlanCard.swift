@@ -43,11 +43,7 @@ struct WorkoutPlanCard: View {
             Card {
                 VStack(alignment: .leading, spacing: DS.Spacing.md) {
                     DSAdaptiveRow(spacing: DS.Spacing.md) {
-                        Image(systemName: model.plan?.status == .done ? "checkmark" : "dumbbell.fill")
-                            .font(DS.Typography.card)
-                            .foregroundStyle(DS.Palette.lime)
-                            .frame(width: 40, height: 40)
-                            .background(DS.Palette.lime.opacity(0.14), in: RoundedRectangle(cornerRadius: DS.Radius.chip, style: .continuous))
+                        DSIconTile(systemImage: model.plan?.status == .done ? "checkmark" : "dumbbell.fill")
                         VStack(alignment: .leading, spacing: 2) {
                             Text(model.plan?.status == .skipped ? "Тренировка" : model.plan?.title ?? "Тренировка")
                                 .font(DS.Typography.card)

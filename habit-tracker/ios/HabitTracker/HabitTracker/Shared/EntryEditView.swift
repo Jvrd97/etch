@@ -85,13 +85,11 @@ struct EntryEditView<Model: EntryMutating>: View {
 /// category's field names when known. Kept separate so it is easy to reason about.
 enum EntrySummary {
     static func line(for entry: EntryDTO, category: CategoryDTO?) -> String {
-        let names = Dictionary(
-            uniqueKeysWithValues: (category?.fields ?? []).map { ($0.id, $0.name) }
-        )
+        let fields = Dictionary((category?.fields ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let parts = entry.values.compactMap { value -> String? in
             guard let raw = value.value, !raw.isEmpty else { return nil }
-            let label = names[value.fieldId] ?? "Field \(value.fieldId)"
-            return "\(label): \(raw)"
+            guard let field = fields[value.fieldId] else { return raw }
+            return "\(field.name): \(ValueText.value(raw, type: field.fieldType))"
         }
         if parts.isEmpty {
             return entry.notes ?? "—"
