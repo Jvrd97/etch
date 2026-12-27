@@ -1,4 +1,5 @@
 // [review:need-review] PHASE-03/328
+// summary: round 4 — an own plan of an empty day is saved, dropped ticks are named, an ask and its re-read belong to one server
 // summary: round 3 — a plan nobody saw is not closed, two tabs of one day know the same sets, ticks belong to the server they were made on, a tick made during a refused send still goes out
 // summary: round 2 — slow answers (a stepped day, a read older than a write, a proposal of another day), a cut proposal, ticks sent before any other write, ticks of another list or of another day, one store of ticks for every screen, the day held by an open sheet, what is not read again
 // summary: tests of the workout of the day — wire format of the five calls, the model (load, old server, proposal and its failure, sets sent as a whole list and kept while offline, finish only after the sets arrived, a stepped day), the draft and its checks, the words of the card
@@ -430,6 +431,67 @@ final class WorkoutPlanViewModelTests: XCTestCase {
         api.day = .success(WorkoutPlanDayDTO(date: day, plan: replaced, allowedExercises: []))
         api.progressError = APIClientError.unexpectedStatus(422)
         return model
+    }
+
+    func testTheOwnVersionOfAnEmptyDayIsSaved() async {
+        let api = FakeWorkoutAPI()
+        let model = await makeModel(api, plan: nil)
+        api.answer = .success(makePlan(.accepted))
+        var draft = WorkoutDraft(plan: nil)
+        draft.add(WorkoutMovementDTO(name: "Бег", pattern: .run))
+        let isSaved = await model.save(draft)
+        XCTAssertTrue(isSaved)
+        XCTAssertEqual(api.writes, [draft.payload])
+        XCTAssertEqual(model.plan?.status, .accepted)
+        XCTAssertNil(model.message)
+    }
+
+    func testTicksDroppedByAReadOfAnotherPlanAreNotDroppedInSilence() async {
+        let api = FakeWorkoutAPI()
+        let model = await makeModel(api, plan: makePlan(.accepted))
+        api.progressError = offline
+        await model.tapSet(exercise: 0, number: 2)
+        XCTAssertEqual(model.message, WorkoutFormat.progressWaitsMessage)
+
+        var replaced = makePlan(.accepted)
+        replaced.exercises[0].name = "Приседания"
+        api.day = .success(WorkoutPlanDayDTO(date: day, plan: replaced, allowedExercises: []))
+        await model.show(date: day)
+        XCTAssertEqual(model.plan?.exercises[0].name, "Приседания")
+        XCTAssertEqual(model.message, WorkoutFormat.progressRefusedMessage)
+    }
+
+    func testACutProposalOfOneServerIsNotReadFromAnother() async {
+        var server = "one"
+        let api = FakeWorkoutAPI()
+        let store = WorkoutStore()
+        let model = await makeModel(api, plan: makePlan(.accepted), store: store, server: { server })
+        api.progressError = offline
+        await model.tapSet(exercise: 0, number: 2)
+        api.answer = .failure(APIClientError.timeout)
+        api.duringPropose = {
+            server = "two"
+            api.day = .success(WorkoutPlanDayDTO(date: self.day, plan: nil, allowedExercises: []))
+        }
+        await model.propose(wish: "", minutes: nil)
+        let first = WorkoutStore.Key(server: "one", day: day)
+        XCTAssertNotNil(store.waiting[first], "the sets of the first server still wait for it")
+        XCTAssertEqual(store.current(first)??.exercises[0].doneSets, 2)
+    }
+
+    func testAnAskToOneServerDoesNotHoldTheOther() async {
+        var server = "one"
+        let api = FakeWorkoutAPI()
+        let model = await makeModel(api, plan: nil, server: { server })
+        api.answer = .success(makePlan(.proposed))
+        api.duringPropose = {
+            server = "two"
+            await model.show(date: self.day)
+            XCTAssertFalse(model.isProposing)
+            await model.propose(wish: "ноги", minutes: nil)
+        }
+        await model.propose(wish: "спина", minutes: nil)
+        XCTAssertEqual(api.asks.map(\.wish), ["спина", "ноги"])
     }
 
     func testFinishDoesNotCloseAPlanThePersonHasNotSeen() async {

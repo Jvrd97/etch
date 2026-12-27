@@ -267,10 +267,10 @@ enum RolesFormat {
         "\(rule.source) → \(rule.roleCode)\(rule.isActive ? "" : " · выключено")"
     }
 
-    static func dryRunSummary(_ run: RoleRuleDryRunDTO) -> String {
+    static func dryRunSummary(_ run: RoleRuleDryRunDTO, today: String = DeviceDay.today()) -> String {
         if run.scannedRows == 0 { return nothingToScan }
         return "Зацепило интервалов: \(run.matchedTimeBlocks), актов: \(run.matchedActs) "
-            + "из \(run.scannedRows) строк за \(run.dateFrom) — \(run.dateTo)."
+            + "из \(run.scannedRows) строк за \(ValueText.span(run.dateFrom, run.dateTo, today: today))."
     }
 
     static func takenFromLines(_ run: RoleRuleDryRunDTO, rules: [RoleRuleDTO]) -> [String] {

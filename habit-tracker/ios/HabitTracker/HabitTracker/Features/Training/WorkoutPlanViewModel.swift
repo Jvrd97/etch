@@ -25,8 +25,8 @@ final class WorkoutPlanViewModel: ObservableObject {
     @Published private(set) var allowed: [WorkoutMovementDTO] = []
     @Published private(set) var isSaving = false
     @Published var message: String?
-    /// Dates the AI is working on: stepping to another day and back must not start a second ask.
-    @Published private var proposing: Set<String> = []
+    /// Days the AI is working on: stepping to another day and back must not start a second ask.
+    @Published private var proposing: Set<WorkoutStore.Key> = []
 
     /// The open sheet of the workout. Weak, so a sheet that is torn down without closing lets the day go.
     weak var openSheet: AnyObject?
@@ -62,7 +62,7 @@ final class WorkoutPlanViewModel: ObservableObject {
         )
     }
 
-    var isProposing: Bool { proposing.contains(date) }
+    var isProposing: Bool { proposing.contains(shown) }
     var hasUnsentSets: Bool { store.waiting[shown] != nil }
 
     // MARK: Reading
@@ -71,7 +71,9 @@ final class WorkoutPlanViewModel: ObservableObject {
     /// workout must not vanish from under the hand.
     func follow(day: String) async {
         let wanted = openSheet == nil || date.isEmpty ? day : date
-        if shown == WorkoutStore.Key(server: server(), day: wanted), stamp?.isRecent() == true, store.waiting.isEmpty { return }
+        let key = WorkoutStore.Key(server: server(), day: wanted)
+        let isWaiting = store.waiting.keys.contains { $0.server == key.server }
+        if shown == key, stamp?.isRecent() == true, !isWaiting { return }
         await show(date: wanted)
     }
 
@@ -100,6 +102,8 @@ final class WorkoutPlanViewModel: ObservableObject {
     }
 
     private func read(_ key: WorkoutStore.Key) async {
+        // After a long ask the address may be another one: its answer is not this key's.
+        guard key.server == server() else { return }
         readsSent += 1
         let mine = readsSent
         guard let api = apiProvider() else {
@@ -143,7 +147,11 @@ final class WorkoutPlanViewModel: ObservableObject {
     }
 
     private func drawNewest() {
-        if let newest = store.current(shown) { plan = newest }
+        let waited = hasUnsentSets
+        guard let newest = store.current(shown) else { return }
+        plan = newest
+        // The store let the ticks go with the list they were made on: silence would read as «sent».
+        if waited, !hasUnsentSets { message = WorkoutFormat.progressRefusedMessage }
     }
 
     /// The answer of a write: newer than any read still on its way.
@@ -163,16 +171,16 @@ final class WorkoutPlanViewModel: ObservableObject {
     func propose(wish: String, minutes: Int?) async {
         let day = date
         let key = shown
-        guard !isOfAnotherServer, !proposing.contains(day) else { return }
+        guard !isOfAnotherServer, !proposing.contains(key) else { return }
         guard let api = proposeAPIProvider() else {
             message = WorkoutFormat.notConfiguredMessage
             return
         }
         let text = wish.trimmingCharacters(in: .whitespacesAndNewlines)
         let before = plan
-        proposing.insert(day)
+        proposing.insert(key)
         message = nil
-        defer { proposing.remove(day) }
+        defer { proposing.remove(key) }
         do {
             let proposed = try await api.proposeWorkout(
                 date: day, WorkoutProposeDTO(wish: text.isEmpty ? nil : text, minutes: minutes)
@@ -254,7 +262,10 @@ final class WorkoutPlanViewModel: ObservableObject {
     private func newestToTick() -> WorkoutPlanDTO? {
         guard !isSaving, !isOfAnotherServer, let seen = plan, seen.status == .accepted else { return nil }
         drawNewest()
-        guard let plan, WorkoutStore.Entry(seen).belongs(to: plan) else { return nil }
+        guard let plan, WorkoutStore.Entry(seen).belongs(to: plan) else {
+            message = WorkoutFormat.progressRefusedMessage
+            return nil
+        }
         return plan
     }
 
@@ -267,7 +278,9 @@ final class WorkoutPlanViewModel: ObservableObject {
     /// Whether the server has every tick of the plan on screen, and that plan is still the one the person saw:
     /// a write after ticks that were refused would land on a plan nobody has read. Says so when it is not.
     private func setsArrived() async -> Bool {
-        guard !isOfAnotherServer, let seen = plan else { return false }
+        guard !isOfAnotherServer else { return false }
+        // A day without a plan has no sets the server could miss.
+        guard let seen = plan else { return true }
         let key = shown
         let isTaken = await sendSets(key)
         guard key == shown else { return false }

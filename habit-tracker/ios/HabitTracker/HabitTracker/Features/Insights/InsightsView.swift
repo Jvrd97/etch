@@ -171,7 +171,7 @@ struct InsightHistoryRow: View {
                         .font(DS.Typography.card)
                         .foregroundStyle(DS.Palette.lime)
                     Spacer()
-                    Text(report.createdAt)
+                    Text(ValueText.moment(report.createdAt))
                         .font(DS.Typography.caption)
                         .foregroundStyle(DS.Palette.textSecondary)
                 }

@@ -102,7 +102,11 @@ struct DayView: View {
             .padding(DS.Spacing.lg)
         }
         .scrollDismissesKeyboard(.interactively)
-        .refreshable { await viewModel.rereadInPlace(reportingFailure: true) }
+        .refreshable {
+            async let dayRead: Void = viewModel.rereadInPlace(reportingFailure: true)
+            async let workoutRead: Void = workout.show(date: detail.day.date)
+            _ = await (dayRead, workoutRead)
+        }
     }
 }
 
@@ -321,7 +325,7 @@ private struct PlanFactCard: View {
         return HStack(spacing: DS.Spacing.sm) {
             Text(PlanFactLogic.valueText(fieldType: link.fieldType, raw: raw, unit: link.unit))
                 .foregroundStyle(DS.Palette.textPrimary)
-            Text(entry.entryDate).foregroundStyle(DS.Palette.textDisabled)
+            Text(ValueText.day(entry.entryDate)).foregroundStyle(DS.Palette.textDisabled)
             Spacer()
             if link.state == "ok" {
                 Button("Исправить") { startCorrection(entry, raw: raw) }

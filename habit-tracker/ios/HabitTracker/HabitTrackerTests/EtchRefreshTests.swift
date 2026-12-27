@@ -259,6 +259,17 @@ final class ValueTextTests: XCTestCase {
         XCTAssertEqual(DayFormat.title(of: "2026-12-24"), "24 декабря, чт")
     }
 
+    func testDaysAndQuartersAreWrittenInWords() throws {
+        let berlin = try XCTUnwrap(TimeZone(identifier: "Europe/Berlin"))
+        XCTAssertEqual(ValueText.span("2026-12-20", "2026-12-26", today: "2026-12-27"), "20 дек — 26 дек")
+        XCTAssertEqual(ValueText.span("2025-12-28", "2026-01-03", today: "2026-01-04"), "28 дек 2025 — 3 янв")
+        XCTAssertEqual(ValueText.quarter("2026-Q4"), "4-й квартал 2026")
+        XCTAssertEqual(ValueText.quarter("скоро"), "скоро", "an unknown code is shown as it came")
+        XCTAssertEqual(ValueText.moment("2026-12-26T23:40:00Z", today: "2026-12-27", in: berlin), "27 дек, вс, 00:40")
+        XCTAssertEqual(ValueText.moment("2026-12-26T23:40:00.123456Z", today: "2026-12-27", in: berlin), "27 дек, вс, 00:40")
+        XCTAssertEqual(ValueText.moment("2026-12-26T23:40:00", today: "2026-12-27", in: berlin), "26 дек, сб", "no zone — no clock to promise")
+    }
+
     func testTheOfflineLineSpeaksRussian() {
         XCTAssertTrue(OfflineBanner.caption(for: Date()).hasPrefix("Нет связи · данные: сегодня"), OfflineBanner.caption(for: Date()))
     }

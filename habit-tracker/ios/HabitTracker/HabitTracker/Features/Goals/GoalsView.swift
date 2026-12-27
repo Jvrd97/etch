@@ -147,7 +147,7 @@ struct GoalsView: View {
     private func quarter(_ board: GoalsBoardDTO) -> some View {
         Card {
             VStack(alignment: .leading, spacing: DS.Spacing.sm) {
-                sectionTitle("Квартал \(board.quarter)")
+                sectionTitle(ValueText.quarter(board.quarter))
                 if board.goals.isEmpty {
                     secondary(GoalsFormat.emptyText)
                 }

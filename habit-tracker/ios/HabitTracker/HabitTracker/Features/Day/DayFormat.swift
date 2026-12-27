@@ -75,13 +75,14 @@ enum DayFormat {
         return dayStringFormatter.string(from: moved)
     }
 
-    /// `2026-10-25` as "25 октября, вс".
+    /// `2026-10-25` as «25 окт, вс», with the year as «25 окт 2026».
     static func shortTitle(of day: String, withYear: Bool) -> String {
         guard let date = dayStringFormatter.date(from: day) else { return day }
         // The formatter writes «27 дек., Вс»: a column of days reads better without the stop and the capital.
         return (withYear ? shortYearFormatter : shortTitleFormatter).string(from: date).replacingOccurrences(of: ".", with: "").lowercased()
     }
 
+    /// `2026-10-25` as «25 октября, вс».
     static func title(of day: String) -> String {
         guard let date = dayStringFormatter.date(from: day) else { return day }
         return titleFormatter.string(from: date).lowercased()
@@ -101,7 +102,7 @@ enum DayFormat {
         return formatter
     }()
 
-    private static func parseTimestamp(_ iso: String) -> Date? {
+    static func parseTimestamp(_ iso: String) -> Date? {
         plainTimestamp.date(from: iso) ?? fractionalTimestamp.date(from: iso)
     }
 

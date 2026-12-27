@@ -71,8 +71,8 @@ final class RolesFormatTests: XCTestCase {
         let run = try RolesFixtures.dryRun()
         let rules = try RolesFixtures.rules()
         XCTAssertEqual(
-            RolesFormat.dryRunSummary(run),
-            "Зацепило интервалов: 7, актов: 1 из 40 строк за 2026-07-29 — 2026-08-27."
+            RolesFormat.dryRunSummary(run, today: "2026-08-28"),
+            "Зацепило интервалов: 7, актов: 1 из 40 строк за 29 июля — 27 авг."
         )
         XCTAssertEqual(
             RolesFormat.takenFromLines(run, rules: rules),
