@@ -967,7 +967,6 @@ Avoid-стрик карточка «N дней чистый» на экране 
 - `HabitTracker/App/RootView.swift`, `Features/Dashboard/DashboardView.swift`, `Features/Day/DayView.swift` (mod) — утром экраны перечитывают новый день.
 - `HabitTracker/Features/Charts/{ChartsView,ChartsViewModel}.swift` (mod) — возврат из графика ничего не читает.
 - `HabitTrackerTests/{WorkoutPlanTests,EtchRefreshTests}.swift` (mod) — медленные ответы, обрыв, чужой список, столбики «Сегодня».
-||||||| 3585f4a
 
 ## 2026-12-27 — слияние #329 с #327 и #328
 
@@ -990,3 +989,4 @@ Avoid-стрик карточка «N дней чистый» на экране 
 - Тесты: `WorkoutPlanTests`, `EtchRefreshTests`, `TableViewModelTests`, `CacheFirstScreensTests`, `DayLogicTests`, `TodayDetailViewModelsTests` (mod).
 
 Живой замер на своём сервере: холодный старт и возврат из фона — каждый запрос один раз. 7 намеренных поломок, все пойманы. Не проверено: устройство, VoiceOver.
+- `DSIconTile`, `WorkoutPlanCard`, `DayView`, `InsightsView`, `WorkoutPlanView` (mod) — при крупном шрифте значок не вылезает из плитки, пустой экран не налезает на карточки.

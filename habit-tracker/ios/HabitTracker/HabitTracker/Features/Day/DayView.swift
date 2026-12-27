@@ -194,7 +194,7 @@ private struct DayPlanSection: View {
                 systemImage: "list.bullet.rectangle",
                 message: "На этот день план ещё не собран. План создаёт веб-версия или агент."
             )
-            .frame(height: 220)
+            .frame(minHeight: 220)
         }
     }
 }

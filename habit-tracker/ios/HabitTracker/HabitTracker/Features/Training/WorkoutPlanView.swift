@@ -84,7 +84,7 @@ struct WorkoutPlanView: View {
 
     private var proposing: some View {
         VStack(spacing: DS.Spacing.lg) {
-            NeonLoader(label: "AI смотрит на сон, пульс и прошлые тренировки").frame(height: 160)
+            NeonLoader(label: "AI смотрит на сон, пульс и прошлые тренировки").frame(minHeight: 160)
             Text("Обычно это занимает до минуты. Экран можно закрыть.")
                 .font(DS.Typography.caption)
                 .foregroundStyle(DS.Palette.textSecondary)
