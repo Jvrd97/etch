@@ -1,20 +1,23 @@
-// [review:need-review] PHASE-01/212
-// summary: Chat screen replacing the #208 placeholder — message feed with the live bubble of the running turn, composer, history sheet and new-conversation button in the toolbar; the running turn is cancelled when the screen goes away
+// [review:need-review] PHASE-01/212, PHASE-03/329
+// summary: Chat screen replacing the #208 placeholder — message feed with the live bubble of the running turn, composer, history sheet and new-conversation button in the toolbar
+// summary: PHASE-03/329 — an answer keeps arriving while another tab is open, an empty chat offers four questions to tap, a failed question has "Повторить" under it, the feed follows the answer until the person scrolls away, the microphone stops with the screen
 import SwiftUI
 
 struct ChatView: View {
     @StateObject private var viewModel: ChatViewModel
     @State private var isHistoryOpen = false
+    @State private var followsAnswer = true
+    @Environment(\.scenePhase) private var scenePhase
 
     private static let bottomID = "chat-bottom"
-    private static let emptyHint = "Напишите сообщение — ответ придёт по кускам."
 
     init() {
         _viewModel = StateObject(wrappedValue: .live())
     }
 
-    init(viewModel: ChatViewModel) {
-        _viewModel = StateObject(wrappedValue: viewModel)
+    /// For an owner that lives longer than the screen, like the root of the tab bar.
+    init(viewModel: @autoclosure @escaping () -> ChatViewModel) {
+        _viewModel = StateObject(wrappedValue: viewModel())
     }
 
     var body: some View {
@@ -32,10 +35,10 @@ struct ChatView: View {
                     .background(DS.Palette.background)
             }
             if viewModel.isReady {
-                composer
+                ChatComposer(viewModel: viewModel)
             }
         }
-        .navigationTitle(AppTab.chat.title)
+        .navigationTitle("Чат")
         .navigationBarTitleDisplayMode(.inline)
         .dsScreenBackground()
         .toolbar {
@@ -58,9 +61,11 @@ struct ChatView: View {
             }
         }
         .task { await viewModel.refresh() }
-        // Leaving the screen closes the connection. The server keeps what it had as
-        // `interrupted`, and the next appearance re-reads it.
-        .onDisappear { viewModel.cancelTurn() }
+        // Only the microphone stops with the screen: an answer goes on until it ends or is stopped.
+        .onDisappear { viewModel.dictation.stop() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { viewModel.dictation.stopForBackground() }
+        }
         .sheet(isPresented: $isHistoryOpen) {
             ChatHistoryView(viewModel: viewModel) { isHistoryOpen = false }
         }
@@ -70,7 +75,7 @@ struct ChatView: View {
     private var content: some View {
         switch viewModel.screen {
         case .loading:
-            NeonLoader(label: "Loading")
+            NeonLoader(label: "Загружаю…")
         case .failed(let message):
             DSErrorState(message: message) {
                 Task { await viewModel.retry() }
@@ -84,6 +89,8 @@ struct ChatView: View {
                     Task { await viewModel.startNewConversation() }
                 })
             )
+        case .ready where viewModel.isConversationEmpty:
+            ChatStarters { viewModel.ask($0) }
         case .ready:
             feed
         }
@@ -92,18 +99,28 @@ struct ChatView: View {
     private var feed: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: DS.Spacing.md) {
-                    if viewModel.messages.isEmpty && viewModel.turn == nil {
-                        Text(Self.emptyHint)
-                            .font(DS.Typography.body)
-                            .foregroundStyle(DS.Palette.textSecondary)
-                            .padding(.top, DS.Spacing.xxl)
+                LazyVStack(alignment: .leading, spacing: DS.Spacing.md) {
+                    ForEach(viewModel.feed) { row in
+                        switch row.content {
+                        case .message(let message):
+                            ChatMessageRow(
+                                message: message, plan: message.planId.flatMap { viewModel.plans[$0] },
+                                viewModel: viewModel
+                            )
+                        case .turn(let turn, let showsQuestion):
+                            ChatTurnView(turn: turn, showsQuestion: showsQuestion)
+                        }
                     }
-                    ForEach(viewModel.messages) { message in
-                        ChatMessageRow(message: message, viewModel: viewModel)
-                    }
-                    if let turn = viewModel.turn {
-                        ChatTurnView(turn: turn)
+                    if viewModel.repeatableQuestion != nil {
+                        Button {
+                            viewModel.repeatQuestion()
+                        } label: {
+                            Label("Повторить", systemImage: "arrow.clockwise")
+                                .font(DS.Typography.caption)
+                                .foregroundStyle(DS.Palette.lime)
+                                .frame(minHeight: 44)
+                        }
+                        .accessibilityIdentifier("chat.repeat")
                     }
                     if viewModel.isStuck {
                         stuckBanner
@@ -114,19 +131,25 @@ struct ChatView: View {
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
+            .followsBottom($followsAnswer)
             .onChange(of: viewModel.messages.count) { scrollToBottom(proxy) }
             .onChange(of: viewModel.turn?.text) { scrollToBottom(proxy) }
-            .onChange(of: viewModel.turn?.question) { scrollToBottom(proxy) }
+            .onChange(of: viewModel.turn?.id) { _, started in
+                // A question just asked is worth seeing wherever the feed was.
+                if started != nil { followsAnswer = true }
+                scrollToBottom(proxy)
+            }
         }
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy) {
+        guard followsAnswer else { return }
         proxy.scrollTo(Self.bottomID, anchor: .bottom)
     }
 
     private var stuckBanner: some View {
         VStack(spacing: DS.Spacing.sm) {
-            Text("Ход не закрыт: ответ не придёт. Сбросьте разговор, чтобы писать дальше.")
+            Text("Сервер ещё держит этот ответ открытым. Подождите или сбросьте разговор, чтобы писать дальше.")
                 .font(DS.Typography.caption)
                 .foregroundStyle(DS.Palette.warning)
                 .multilineTextAlignment(.center)
@@ -136,32 +159,67 @@ struct ChatView: View {
             .buttonStyle(LimeButtonStyle(prominent: false))
             .fixedSize()
         }
+        .frame(maxWidth: .infinity)
     }
+}
 
-    private var composer: some View {
-        VStack(spacing: DS.Spacing.sm) {
-            HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
-                TextField("Сообщение", text: $viewModel.draft, axis: .vertical)
-                    .lineLimit(1...5)
-                    .textFieldStyle(.plain)
-                    .padding(.horizontal, DS.Spacing.md)
-                    .padding(.vertical, DS.Spacing.sm + 2)
-                    .background(DS.Palette.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous))
-                    .disabled(viewModel.isBusy)
-                Button {
-                    viewModel.send()
-                } label: {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 34))
-                        .foregroundStyle(viewModel.canSend ? DS.Palette.lime : DS.Palette.textDisabled)
-                        .accessibilityLabel("Отправить")
+/// An empty chat: what can be asked here, one tap each.
+private struct ChatStarters: View {
+    let ask: (String) -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: DS.Spacing.md) {
+                Text("Спросите о своих данных")
+                    .font(DS.Typography.section)
+                    .foregroundStyle(DS.Palette.textPrimary)
+                Text("Чат видит ваши записи, сон и тренировки. Начните с готового вопроса или напишите свой.")
+                    .font(DS.Typography.body)
+                    .foregroundStyle(DS.Palette.textSecondary)
+                    .padding(.bottom, DS.Spacing.sm)
+                ForEach(ChatViewModel.starters, id: \.self) { question in
+                    Button { ask(question) } label: {
+                        Card {
+                            HStack {
+                                Text(question)
+                                    .font(DS.Typography.body)
+                                    .foregroundStyle(DS.Palette.textPrimary)
+                                Spacer()
+                                Image(systemName: "arrow.up.right")
+                                    .foregroundStyle(DS.Palette.lime)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("chat.starter")
                 }
-                .disabled(!viewModel.canSend)
             }
+            .padding(DS.Spacing.lg)
         }
-        .padding(.horizontal, DS.Spacing.lg)
-        .padding(.vertical, DS.Spacing.sm)
-        .background(DS.Palette.background)
+        .scrollDismissesKeyboard(.interactively)
+    }
+}
+
+private extension View {
+    /// Turns `isFollowing` off while the person scrolls and back on when they stop near the end. The phases
+    /// of a scroll are only known since iOS 18; before that the feed always follows, as it used to.
+    @ViewBuilder
+    func followsBottom(_ isFollowing: Binding<Bool>) -> some View {
+        if #available(iOS 18, *) {
+            onScrollPhaseChange { _, phase, context in
+                switch phase {
+                case .tracking, .interacting:
+                    isFollowing.wrappedValue = false
+                case .idle:
+                    let left = context.geometry.contentSize.height - context.geometry.visibleRect.maxY
+                    isFollowing.wrappedValue = left < ChatFeed.nearBottom
+                default:
+                    break
+                }
+            }
+        } else {
+            self
+        }
     }
 }

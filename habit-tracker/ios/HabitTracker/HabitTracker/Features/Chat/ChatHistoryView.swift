@@ -1,4 +1,4 @@
-// [review:need-review] PHASE-01/212
+// [review:need-review] PHASE-01/212, PHASE-03/329
 // summary: history sheet of the chat — the conversation list, opening one, swipe-to-delete behind a confirmation, and the reason shown when the server (409) or the running answer forbids deleting
 import SwiftUI
 
@@ -52,7 +52,7 @@ struct ChatHistoryView: View {
     private var content: some View {
         switch viewModel.historyState {
         case .idle, .loading:
-            NeonLoader(label: "Loading")
+            NeonLoader(label: "Загружаю…")
         case .failure(let message):
             DSErrorState(message: message) {
                 Task { await viewModel.loadHistory() }

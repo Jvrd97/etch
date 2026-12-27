@@ -1,4 +1,4 @@
-// [review:need-review] PHASE-01/213, PHASE-03/227, PHASE-03/230, PHASE-03/250
+// [review:need-review] PHASE-01/213, PHASE-03/227, PHASE-03/230, PHASE-03/250, PHASE-03/329
 // summary: tests for DailySummaryViewModel with a faked recognizer and API — the day (today, another day, a key per day), a plan frozen after an unanswered write, a cancellable draft, dictation stopped by a call or the background, dictation lands in the editable text and survives a refusal or a failure, nothing is sent before the person confirms, uncertain rows start off, one Idempotency-Key per plan across retries, journal replace only when asked and possible, ids are named from the catalogue; the on-device flag of the real recognizer request; whether a write ever left the model (a sheet closed without one owes Today no re-read); the retainer keeps only the model the screen adopted and lets it go after an ordinary exit
 import Speech
 import XCTest
@@ -38,56 +38,6 @@ final class MockDailySummaryAPI: DailySummaryAPI {
     func fetchCategories() async throws -> [CategoryDTO] {
         try categoriesResult.get()
     }
-}
-
-/// A recognizer the test drives by hand: `emit` is the engine hearing words, `stop` ends the stream
-/// the way the real one does after its last result.
-final class FakeSpeech: SpeechDictating {
-    var access: SpeechAccess = .granted
-    var startError: Error?
-    private(set) var startCount = 0
-    private(set) var stopCount = 0
-    /// While set, `stop()` leaves the stream open: the recognizer's last phrase "has not landed"
-    /// until the test calls `landFinalPhrase`.
-    var holdsFinalPhrase = false
-    private var continuation: AsyncThrowingStream<String, Error>.Continuation?
-
-    /// While set, the permission prompt "is up" until the test calls `answerPrompt()`.
-    var holdsPrompt = false
-    private var prompt: CheckedContinuation<Void, Never>?
-
-    func requestAccess() async -> SpeechAccess {
-        if holdsPrompt {
-            await withCheckedContinuation { prompt = $0 }
-        }
-        return access
-    }
-
-    var promptIsUp: Bool { prompt != nil }
-
-    func answerPrompt() {
-        prompt?.resume()
-        prompt = nil
-    }
-
-    func start() throws -> AsyncThrowingStream<String, Error> {
-        startCount += 1
-        if let startError { throw startError }
-        return AsyncThrowingStream { self.continuation = $0 }
-    }
-
-    func stop() {
-        stopCount += 1
-        if !holdsFinalPhrase { continuation?.finish() }
-    }
-
-    func landFinalPhrase(_ text: String) {
-        continuation?.yield(text)
-        continuation?.finish()
-    }
-
-    func emit(_ text: String) { continuation?.yield(text) }
-    func fail(_ error: Error) { continuation?.finish(throwing: error) }
 }
 
 @MainActor
@@ -138,7 +88,7 @@ final class DailySummaryViewModelTests: XCTestCase {
         let speech = FakeSpeech()
         let applied = AppliedCounter()
         let viewModel = DailySummaryViewModel(
-            apiProvider: { api }, speech: speech,
+            apiProvider: { api }, dictation: Dictation(speech: speech),
             timeZone: TimeZone(identifier: "UTC")!,
             now: { Date(timeIntervalSince1970: 1_792_918_800) }, // 2026-10-25 09:00 UTC
             onApplied: { applied.count += 1 }
@@ -152,24 +102,24 @@ final class DailySummaryViewModelTests: XCTestCase {
         let h = makeHarness()
         h.viewModel.transcript = "Утром бегал."
 
-        await h.viewModel.startDictation()
-        XCTAssertTrue(h.viewModel.isListening)
+        await h.viewModel.dictation.start()
+        XCTAssertTrue(h.viewModel.dictation.isListening)
         h.speech.emit("съел")
         h.speech.emit("съел борщ")
-        h.viewModel.stopDictation()
-        await h.viewModel.dictationFinished()
+        h.viewModel.dictation.stop()
+        await h.viewModel.dictation.finished()
 
-        XCTAssertFalse(h.viewModel.isListening)
-        XCTAssertEqual(h.viewModel.interim, "")
+        XCTAssertFalse(h.viewModel.dictation.isListening)
+        XCTAssertEqual(h.viewModel.dictation.interim, "")
         XCTAssertEqual(h.viewModel.transcript, "Утром бегал. съел борщ")
     }
 
     func testDictationIntoAnEmptyFieldDoesNotLeadWithASpace() async {
         let h = makeHarness()
-        await h.viewModel.startDictation()
+        await h.viewModel.dictation.start()
         h.speech.emit("отжался 30 раз")
-        h.viewModel.stopDictation()
-        await h.viewModel.dictationFinished()
+        h.viewModel.dictation.stop()
+        await h.viewModel.dictation.finished()
         XCTAssertEqual(h.viewModel.transcript, "отжался 30 раз")
     }
 
@@ -182,12 +132,12 @@ final class DailySummaryViewModelTests: XCTestCase {
             (.unavailable, "недоступно"),
         ] {
             h.speech.access = access
-            await h.viewModel.startDictation()
-            XCTAssertFalse(h.viewModel.isListening)
+            await h.viewModel.dictation.start()
+            XCTAssertFalse(h.viewModel.dictation.isListening)
             XCTAssertEqual(h.viewModel.transcript, "Набрал руками")
             XCTAssertTrue(
-                h.viewModel.speechMessage?.contains(fragment) == true,
-                "\(access): \(h.viewModel.speechMessage ?? "nil")"
+                h.viewModel.dictation.problem?.text.contains(fragment) == true,
+                "\(access): \(h.viewModel.dictation.problem?.text ?? "nil")"
             )
         }
         XCTAssertEqual(h.speech.startCount, 0, "no engine is started without access")
@@ -198,29 +148,29 @@ final class DailySummaryViewModelTests: XCTestCase {
         h.viewModel.transcript = "Набрал руками"
         h.speech.startError = Boom()
 
-        await h.viewModel.startDictation()
+        await h.viewModel.dictation.start()
 
-        XCTAssertFalse(h.viewModel.isListening)
-        XCTAssertNotNil(h.viewModel.speechMessage)
+        XCTAssertFalse(h.viewModel.dictation.isListening)
+        XCTAssertNotNil(h.viewModel.dictation.problem?.text)
         XCTAssertEqual(h.viewModel.transcript, "Набрал руками")
     }
 
     func testRecognitionFailingMidSentenceKeepsWhatWasHeard() async {
         let h = makeHarness()
-        await h.viewModel.startDictation()
+        await h.viewModel.dictation.start()
         h.speech.emit("съел борщ")
         h.speech.fail(Boom())
-        await h.viewModel.dictationFinished()
+        await h.viewModel.dictation.finished()
 
         XCTAssertEqual(h.viewModel.transcript, "съел борщ")
-        XCTAssertFalse(h.viewModel.isListening)
-        XCTAssertNotNil(h.viewModel.speechMessage)
+        XCTAssertFalse(h.viewModel.dictation.isListening)
+        XCTAssertNotNil(h.viewModel.dictation.problem?.text)
     }
 
     func testStartingAgainWhileListeningDoesNotOpenASecondEngine() async {
         let h = makeHarness()
-        await h.viewModel.startDictation()
-        await h.viewModel.startDictation()
+        await h.viewModel.dictation.start()
+        await h.viewModel.dictation.start()
         XCTAssertEqual(h.speech.startCount, 1)
     }
 
@@ -249,7 +199,7 @@ final class DailySummaryViewModelTests: XCTestCase {
 
     func testGenerateWhileListeningStopsTheMicrophoneAndSendsWhatWasHeard() async {
         let h = makeHarness()
-        await h.viewModel.startDictation()
+        await h.viewModel.dictation.start()
         h.speech.emit("съел борщ")
 
         await h.viewModel.generate()
@@ -306,7 +256,7 @@ final class DailySummaryViewModelTests: XCTestCase {
     }
 
     func testNoServerAddressSaysSoWithoutARequest() async {
-        let viewModel = DailySummaryViewModel(apiProvider: { nil }, speech: FakeSpeech())
+        let viewModel = DailySummaryViewModel(apiProvider: { nil }, dictation: Dictation(speech: FakeSpeech()))
         viewModel.transcript = "день"
         await viewModel.generate()
         XCTAssertEqual(viewModel.draftState, .failure(DailySummaryViewModel.notConfiguredMessage))
@@ -791,7 +741,7 @@ final class DailySummaryViewModelTests: XCTestCase {
     ) -> VoiceDaySession {
         let session = VoiceDaySession(
             make: { onApplied in
-                DailySummaryViewModel(apiProvider: { api }, speech: FakeSpeech(), onApplied: onApplied)
+                DailySummaryViewModel(apiProvider: { api }, dictation: Dictation(speech: FakeSpeech()), onApplied: onApplied)
             },
             onApplied: report
         )
@@ -874,7 +824,7 @@ final class DailySummaryViewModelTests: XCTestCase {
         let api = MockDailySummaryAPI()
         var configured = true
         let viewModel = DailySummaryViewModel(
-            apiProvider: { configured ? api : nil }, speech: FakeSpeech()
+            apiProvider: { configured ? api : nil }, dictation: Dictation(speech: FakeSpeech())
         )
         viewModel.transcript = "день"
         api.draftResult = .success(plan(metrics: [metric()]))
@@ -890,7 +840,7 @@ final class DailySummaryViewModelTests: XCTestCase {
 
     func testTwoTapsOnParseWhileTheLastPhraseLandsSendOneDraft() async {
         let h = makeHarness()
-        await h.viewModel.startDictation()
+        await h.viewModel.dictation.start()
         h.viewModel.transcript = "день"
         h.speech.emit("съел борщ")
 
@@ -909,7 +859,7 @@ final class DailySummaryViewModelTests: XCTestCase {
         h.api.draftResult = .success(plan(metrics: [metric()]))
         await h.viewModel.generate()
         let before = h.viewModel.draftState
-        await h.viewModel.startDictation()
+        await h.viewModel.dictation.start()
         h.viewModel.transcript = ""
 
         let generating = Task { await h.viewModel.generate() }
@@ -925,11 +875,11 @@ final class DailySummaryViewModelTests: XCTestCase {
     func testCancellingWhileTheLastPhraseLandsSendsNothing() async {
         let h = makeHarness()
         h.speech.holdsFinalPhrase = true
-        await h.viewModel.startDictation()
+        await h.viewModel.dictation.start()
         h.viewModel.transcript = "день"
 
         let generating = Task { await h.viewModel.generate() }
-        await waitUntil { !h.viewModel.isListening }
+        await waitUntil { !h.viewModel.dictation.isListening }
         h.viewModel.cancelDraft()
         h.speech.landFinalPhrase("и ещё")
         await generating.value
@@ -1021,35 +971,35 @@ final class DailySummaryViewModelTests: XCTestCase {
 
     func testACallDuringDictationKeepsWhatWasHeardAndExplains() async {
         let h = makeHarness()
-        await h.viewModel.startDictation()
+        await h.viewModel.dictation.start()
         h.speech.emit("съел борщ")
         h.speech.fail(SpeechDictationError.interrupted)
-        await h.viewModel.dictationFinished()
+        await h.viewModel.dictation.finished()
 
         XCTAssertEqual(h.viewModel.transcript, "съел борщ")
-        XCTAssertFalse(h.viewModel.isListening)
-        XCTAssertTrue(h.viewModel.speechMessage?.contains("прервалась") == true)
+        XCTAssertFalse(h.viewModel.dictation.isListening)
+        XCTAssertTrue(h.viewModel.dictation.problem?.text.contains("прервалась") == true)
     }
 
     func testLeavingTheForegroundStopsDictationAndSaysWhy() async {
         let h = makeHarness()
-        await h.viewModel.startDictation()
+        await h.viewModel.dictation.start()
         h.speech.emit("съел борщ")
 
-        h.viewModel.stopDictationForBackground()
-        await h.viewModel.dictationFinished()
+        h.viewModel.dictation.stopForBackground()
+        await h.viewModel.dictation.finished()
 
         XCTAssertEqual(h.speech.stopCount, 1)
         XCTAssertEqual(h.viewModel.transcript, "съел борщ")
-        XCTAssertTrue(h.viewModel.speechMessage?.contains("в фон") == true)
+        XCTAssertTrue(h.viewModel.dictation.problem?.text.contains("в фон") == true)
     }
 
     func testTwoTapsOnSpeakDuringThePromptStartOneEngine() async {
         let h = makeHarness()
         h.speech.holdsPrompt = true
-        let first = Task { await h.viewModel.startDictation() }
+        let first = Task { await h.viewModel.dictation.start() }
         await waitUntil { h.speech.promptIsUp }
-        let second = Task { await h.viewModel.startDictation() }
+        let second = Task { await h.viewModel.dictation.start() }
         await Task.yield()
         h.speech.answerPrompt()
         await first.value
@@ -1061,15 +1011,15 @@ final class DailySummaryViewModelTests: XCTestCase {
     func testClosingTheScreenDuringThePromptNeverStartsTheMicrophone() async {
         let h = makeHarness()
         h.speech.holdsPrompt = true
-        let starting = Task { await h.viewModel.startDictation() }
+        let starting = Task { await h.viewModel.dictation.start() }
         await waitUntil { h.speech.promptIsUp }
 
-        h.viewModel.stopDictation()
+        h.viewModel.dictation.stop()
         h.speech.answerPrompt()
         await starting.value
 
         XCTAssertEqual(h.speech.startCount, 0)
-        XCTAssertFalse(h.viewModel.isListening)
+        XCTAssertFalse(h.viewModel.dictation.isListening)
     }
 
     func testTheWriteWaitsForTheMicrophone() async {
@@ -1079,10 +1029,10 @@ final class DailySummaryViewModelTests: XCTestCase {
         await h.viewModel.generate()
         XCTAssertTrue(h.viewModel.canApply)
 
-        await h.viewModel.startDictation()
+        await h.viewModel.dictation.start()
         XCTAssertFalse(h.viewModel.canApply)
-        h.viewModel.stopDictation()
-        await h.viewModel.dictationFinished()
+        h.viewModel.dictation.stop()
+        await h.viewModel.dictation.finished()
         XCTAssertTrue(h.viewModel.canApply)
     }
 

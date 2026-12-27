@@ -1,5 +1,6 @@
-// [review:need-review] PHASE-01/212, PHASE-03/230
+// [review:need-review] PHASE-01/212, PHASE-03/230, PHASE-03/329
 // summary: tests for the chat view model on a scripted API — opening (latest, new, named, retry of the same one), a streamed turn folded into the live bubble, refusals, cancelling, late events of an older turn or conversation, a stuck dialogue, guarded deletion from history with a notice tied to its conversation, and plan ticks, apply and dismiss
+// summary: PHASE-03/329 — Stop, a question that comes back to the field, "Повторить" without a second bubble, an answer that outlives the screen but not its model, ready questions, dictation into the draft
 import XCTest
 @testable import HabitTracker
 
@@ -152,6 +153,16 @@ enum ChatTestData {
     }
 }
 
+extension ChatViewModel {
+    /// A model over a scripted API, with a faked microphone and a server that settles at once.
+    convenience init(api: ChatAPI, speech: FakeSpeech) {
+        self.init(
+            apiProvider: { api }, dictation: Dictation(speech: speech),
+            settleDelays: [.milliseconds(10), .milliseconds(20)]
+        )
+    }
+}
+
 @MainActor
 final class ChatViewModelTests: XCTestCase {
     private var api: MockChatAPI!
@@ -159,7 +170,7 @@ final class ChatViewModelTests: XCTestCase {
 
     override func setUp() async throws {
         api = MockChatAPI()
-        viewModel = ChatViewModel(api: api)
+        viewModel = ChatViewModel(api: api, speech: FakeSpeech())
     }
 
     private func openConversation(_ id: Int = 4, messages: [ChatMessageDTO] = []) async {
@@ -196,7 +207,7 @@ final class ChatViewModelTests: XCTestCase {
         api.conversationsResult = .failure(APIClientError.unauthorized)
         await viewModel.refresh()
 
-        XCTAssertEqual(viewModel.screen, .failed("Invalid API key (401)"))
+        XCTAssertEqual(viewModel.screen, .failed("Сервер не принял ключ API: проверьте его в Настройках"))
     }
 
     func testNoServerAddressShowsTheSettingsHint() async {
@@ -299,7 +310,7 @@ final class ChatViewModelTests: XCTestCase {
         await viewModel.awaitTurn()
 
         XCTAssertEqual(viewModel.turn?.text, "часть")
-        XCTAssertEqual(viewModel.turn?.failure, "Network error (-1005)")
+        XCTAssertEqual(viewModel.turn?.failure, "Нет связи с сервером")
         XCTAssertFalse(viewModel.isTurnRunning)
     }
 
@@ -477,7 +488,7 @@ final class ChatViewModelTests: XCTestCase {
             )),
         ]
         await viewModel.applyPlan(id: 9)
-        XCTAssertEqual(viewModel.planNotices[9], "Connection timed out")
+        XCTAssertEqual(viewModel.planNotices[9], "Сервер не ответил вовремя")
         await viewModel.applyPlan(id: 9)
 
         XCTAssertEqual(api.applyKeys.count, 2)
@@ -590,7 +601,7 @@ final class ChatViewModelTests: XCTestCase {
         await viewModel.startNewConversation()
 
         XCTAssertEqual(viewModel.screen, .empty)
-        XCTAssertEqual(viewModel.notice, "Network error (-1009)")
+        XCTAssertEqual(viewModel.notice, "Нет связи с сервером")
     }
 
     func testFailedNewConversationFromTheFailedScreenIsReported() async {
@@ -600,8 +611,8 @@ final class ChatViewModelTests: XCTestCase {
 
         await viewModel.startNewConversation()
 
-        XCTAssertEqual(viewModel.screen, .failed("Invalid API key (401)"))
-        XCTAssertEqual(viewModel.notice, "Network error (-1009)")
+        XCTAssertEqual(viewModel.screen, .failed("Сервер не принял ключ API: проверьте его в Настройках"))
+        XCTAssertEqual(viewModel.notice, "Нет связи с сервером")
     }
 
     func testOpeningTheOpenConversationKeepsTheRunningAnswer() async {
@@ -623,7 +634,7 @@ final class ChatViewModelTests: XCTestCase {
         api.conversationsResult = .success([ChatTestData.conversation(id: 9)])
         api.detailFailures[7] = APIClientError.timeout
         await viewModel.open(conversationID: 7)
-        XCTAssertEqual(viewModel.screen, .failed("Connection timed out"))
+        XCTAssertEqual(viewModel.screen, .failed("Сервер не ответил вовремя"))
 
         api.detailFailures[7] = nil
         api.details[7] = [ChatTestData.message(id: 1, seq: 1, content: "семь")]
@@ -637,7 +648,7 @@ final class ChatViewModelTests: XCTestCase {
         api.conversationsResult = .success([ChatTestData.conversation(id: 9)])
         api.detailFailures[9] = APIClientError.timeout
         await viewModel.refresh()
-        XCTAssertEqual(viewModel.screen, .failed("Connection timed out"))
+        XCTAssertEqual(viewModel.screen, .failed("Сервер не ответил вовремя"))
 
         api.conversationsResult = .success([ChatTestData.conversation(id: 11)])
         api.detailFailures[9] = nil
@@ -714,7 +725,7 @@ final class ChatViewModelTests: XCTestCase {
 
         XCTAssertEqual(viewModel.turn?.text, "Привет", "the received answer is not taken away")
         XCTAssertFalse(viewModel.isTurnRunning)
-        XCTAssertEqual(viewModel.notice, "Connection timed out")
+        XCTAssertEqual(viewModel.notice, "Сервер не ответил вовремя")
 
         api.detailFailures[4] = nil
         api.details[4] = [ChatTestData.message(id: 2, seq: 2, content: "Привет")]
@@ -728,7 +739,7 @@ final class ChatViewModelTests: XCTestCase {
         await openConversation(messages: [ChatTestData.message(id: 31, seq: 2, planId: 9)])
 
         XCTAssertEqual(
-            viewModel.notice, ChatViewModel.planLoadFailedText + APIClientError.unexpectedStatus(404).userMessage
+            viewModel.notice, ChatViewModel.planLoadFailedText + ChatViewModel.message(for: APIClientError.unexpectedStatus(404))
         )
     }
 

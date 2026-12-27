@@ -1,51 +1,80 @@
-// [review:need-review] PHASE-01/212
+// [review:need-review] PHASE-01/212, PHASE-03/329
 // summary: chat bubbles — a stored message (user, assistant with status note, retrievals and plan card, system note) and the live bubble of the running turn with what the model is busy with
+// summary: PHASE-03/329 — an answer is drawn as Markdown blocks, a long press on a bubble copies its text, rows take plain values so a growing answer redraws only itself
 import SwiftUI
+import UIKit
 
-private func renderedText(_ source: String) -> AttributedString {
-    let options = AttributedString.MarkdownParsingOptions(
-        interpretedSyntax: .inlineOnlyPreservingWhitespace
-    )
-    return (try? AttributedString(markdown: source, options: options)) ?? AttributedString(source)
-}
-
-private struct Bubble: View {
+private struct Bubble<Content: View>: View {
     enum Side {
         case person
         case model
     }
 
     let side: Side
+    /// What "Копировать" puts on the clipboard: the text as the server keeps it.
+    let source: String
+    @ViewBuilder let content: Content
+
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous) }
+
+    var body: some View {
+        content
+            .padding(.horizontal, DS.Spacing.lg)
+            .padding(.vertical, DS.Spacing.md)
+            .background(side == .person ? DS.Palette.lime.opacity(0.18) : DS.Palette.card)
+            .clipShape(shape)
+            .overlay(
+                shape.stroke(side == .person ? DS.Palette.lime.opacity(0.4) : DS.Palette.cardStroke, lineWidth: 1)
+            )
+            .contentShape(.contextMenuPreview, shape)
+            .contextMenu {
+                Button {
+                    UIPasteboard.general.string = source
+                } label: {
+                    Label("Копировать", systemImage: "doc.on.doc")
+                }
+            }
+    }
+}
+
+private struct QuestionBubble: View {
     let text: String
 
     var body: some View {
-        HStack {
-            if side == .person { Spacer(minLength: DS.Spacing.xxl) }
-            Text(renderedText(text))
+        Bubble(side: .person, source: text) {
+            Text(ChatMarkdown.inline(text))
                 .font(DS.Typography.body)
                 .foregroundStyle(DS.Palette.textPrimary)
-                .textSelection(.enabled)
-                .padding(DS.Spacing.md)
-                .background(side == .person ? DS.Palette.lime.opacity(0.18) : DS.Palette.card)
-                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
-                        .stroke(side == .person ? DS.Palette.lime.opacity(0.4) : DS.Palette.cardStroke, lineWidth: 1)
-                )
-            if side == .model { Spacer(minLength: DS.Spacing.xxl) }
         }
+        .padding(.leading, DS.Spacing.xxl)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .accessibilityIdentifier("chat.question")
+    }
+}
+
+private struct AnswerBubble: View {
+    let text: String
+    var isComplete = true
+
+    var body: some View {
+        Bubble(side: .model, source: text) {
+            ChatMarkdownView(source: text, isComplete: isComplete)
+        }
+        .accessibilityIdentifier("chat.answer")
     }
 }
 
 /// One stored message.
 struct ChatMessageRow: View {
     let message: ChatMessageDTO
-    @ObservedObject var viewModel: ChatViewModel
+    let plan: ChatPlanDTO?
+    /// Not observed here: the plan card watches it, and a bubble has nothing to watch.
+    let viewModel: ChatViewModel
 
     var body: some View {
         switch message.role {
         case ChatMessageDTO.userRole:
-            Bubble(side: .person, text: message.content)
+            QuestionBubble(text: message.content)
         case ChatMessageDTO.systemNoteRole:
             Text(message.content)
                 .font(DS.Typography.caption)
@@ -60,49 +89,53 @@ struct ChatMessageRow: View {
     private var assistant: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.sm) {
             if !message.content.isEmpty {
-                Bubble(side: .model, text: message.content)
+                AnswerBubble(text: message.content)
             }
-            if let note = statusNote {
+            if let note = ChatViewModel.note(for: message) {
                 Text(note)
                     .font(DS.Typography.caption)
-                    .foregroundStyle(DS.Palette.warning)
+                    // Stopping is the person's own choice, nothing to warn about.
+                    .foregroundStyle(message.status == ChatMessageDTO.interruptedStatus ? DS.Palette.textSecondary : DS.Palette.warning)
             }
             if let retrievals = message.retrievals, !retrievals.isEmpty {
                 Text("Читал данные: " + retrievals.map { "\($0.queryName) (\($0.rowCount))" }.joined(separator: ", "))
                     .font(DS.Typography.caption)
                     .foregroundStyle(DS.Palette.textSecondary)
             }
-            if let planID = message.planId, let plan = viewModel.plans[planID] {
+            if let plan {
                 ChatPlanCardView(plan: plan, viewModel: viewModel)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
-
-    /// Why this answer is not whole: the failure code of a failed turn, or the status.
-    private var statusNote: String? {
-        if message.status == ChatMessageDTO.failedStatus {
-            return message.errorCode.flatMap { ChatViewModel.turnErrorText[$0] } ?? ChatViewModel.turnFailedFallback
-        }
-        return ChatViewModel.messageStatusNote[message.status]
-    }
 }
 
-/// The turn in flight: the question just sent and the answer as it arrives.
+/// A turn held in memory: the question just sent and the answer as it arrives, or as far as it came.
 struct ChatTurnView: View {
     let turn: ChatViewModel.Turn
+    let showsQuestion: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.sm) {
-            Bubble(side: .person, text: turn.question)
-            if !turn.text.isEmpty {
-                Bubble(side: .model, text: turn.text)
+            if showsQuestion {
+                QuestionBubble(text: turn.question)
             }
-            if let failure = turn.failure {
+            if !turn.text.isEmpty {
+                AnswerBubble(text: turn.text, isComplete: !turn.isRunning)
+            }
+            switch turn.end {
+            case .failed(let failure):
                 Text(failure)
                     .font(DS.Typography.caption)
                     .foregroundStyle(DS.Palette.danger)
-            } else if !turn.isStoredCopyMissing {
+                    .accessibilityIdentifier("chat.failure")
+            case .stopped:
+                Text("Остановлено")
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Palette.textSecondary)
+            case .unread:
+                EmptyView()
+            case nil:
                 HStack(spacing: DS.Spacing.sm) {
                     ProgressView()
                         .tint(DS.Palette.lime)

@@ -1,4 +1,4 @@
-// [review:need-review] PHASE-01/212, PHASE-03/230
+// [review:need-review] PHASE-01/212, PHASE-03/230, PHASE-03/329
 // summary: chat DTOs — conversation list item and detail, stored message, proposed plan (metric, check and journal operations are the shared ones of DTOs+PlanOperations.swift; the day plan is the chat's own) and the apply selection, plus the SSE events of one turn
 import Foundation
 
@@ -52,6 +52,13 @@ struct ChatMessageDTO: Codable, Identifiable, Equatable {
     let retrievals: [ChatRetrievalDTO]?
 
     var isStreaming: Bool { status == Self.streamingStatus }
+
+    func withContent(_ content: String) -> ChatMessageDTO {
+        ChatMessageDTO(
+            id: id, seq: seq, role: role, content: content, status: status, errorCode: errorCode,
+            createdAt: createdAt, planId: planId, retrievals: retrievals
+        )
+    }
 }
 
 struct ChatRetrievalDTO: Codable, Equatable {
