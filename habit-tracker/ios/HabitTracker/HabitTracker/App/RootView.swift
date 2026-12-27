@@ -17,6 +17,8 @@ struct RootView: View {
     @State private var summaryRetainer = DailySummaryRetainer()
     /// Owned here so a jump from Life can send the Day tab to a date.
     @StateObject private var dayModel = DayViewModel.live()
+    /// Owned here so an answer keeps arriving whatever happens to the Chat tab.
+    @StateObject private var chatModel = ChatViewModel.live()
     /// Owned here because the summary shows the same day: a tap on Today is counted there at once.
     @StateObject private var todayModel = TodayViewModel.live()
     /// The workout of the phone's day, shared by Today and the summary; the Day tab reads its own date.
@@ -54,7 +56,7 @@ struct RootView: View {
         case .day:
             NavigationStack { DayView(viewModel: dayModel) }
         case .chat:
-            NavigationStack { ChatView() }
+            NavigationStack { ChatView(viewModel: chatModel) }
         case .summary:
             NavigationStack { DashboardView(viewModel: .live(), today: todayModel, workout: workoutModel) { navigation.open($0) } }
         case .more:

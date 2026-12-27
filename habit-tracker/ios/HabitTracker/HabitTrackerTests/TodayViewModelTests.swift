@@ -328,7 +328,7 @@ final class TodayViewModelTests: XCTestCase {
         let saved = await viewModel.saveEntry(categoryID: 1, values: [10: "42"])
 
         XCTAssertFalse(saved)
-        XCTAssertEqual(viewModel.saveErrorMessage, "Invalid API key (401)")
+        XCTAssertEqual(viewModel.saveErrorMessage, "Сервер не принял ключ (401)")
         XCTAssertTrue(viewModel.entries(forCategory: 1).isEmpty)
     }
 

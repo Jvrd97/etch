@@ -1,7 +1,9 @@
-// [review:need-review] PHASE-01/213, PHASE-03/227, PHASE-03/230
-// summary: dictation seam of the day-summary screen — the SpeechDictating protocol the view model talks to, and the system implementation on SFSpeechRecognizer (on-device when the recognizer supports it) fed by a fresh AVAudioEngine per session; the tap is removed unconditionally, the audio session is released on stop, and a call, a route change of its own engine or a reset of the media services ends the stream with .interrupted (never after an ordinary stop); an input started before any tap gave it an engine throws .unavailable instead of pretending to listen
+// [review:need-review] PHASE-01/213, PHASE-03/227, PHASE-03/230, PHASE-03/329
+// summary: dictation seam of the app — the SpeechDictating protocol the screens talk to, and the system implementation on SFSpeechRecognizer (on-device when the recognizer supports it) fed by a fresh AVAudioEngine per session; the tap is removed unconditionally, the audio session is released on stop, and a call, a route change of its own engine or a reset of the media services ends the stream with .interrupted (never after an ordinary stop); an input started before any tap gave it an engine throws .unavailable instead of pretending to listen
+// summary: PHASE-03/329 — punctuation and the person's own words are asked for, the loudness is reported while listening, and a recognition chunk that ends on its own (time limit, a pause, a cut connection) is followed by the next one over the same microphone with everything already said kept
 import AVFoundation
 import Foundation
+import os
 import Speech
 
 /// What the person allowed. Anything but `granted` leaves the screen usable by typing.
@@ -25,11 +27,13 @@ protocol SpeechDictating: AnyObject {
     /// Asks for speech recognition and the microphone, in that order. Safe to call every time:
     /// the system prompts once and remembers the answer.
     func requestAccess() async -> SpeechAccess
-    /// Starts listening. Every element is the whole phrase heard so far, not a delta.
-    /// The stream ends after `stop()` (once the last result arrived), or throws on a failure
-    /// (`SpeechDictationError.interrupted` when the system took the microphone away).
-    func start() throws -> AsyncThrowingStream<String, Error>
+    /// Starts listening; `vocabulary` are words to expect. Every element is everything heard since the
+    /// start, not a delta. The stream ends after `stop()` (once the last result arrived), or throws on a
+    /// failure (`SpeechDictationError.interrupted` when the system took the microphone away).
+    func start(vocabulary: [String]) throws -> AsyncThrowingStream<String, Error>
     func stop()
+    /// Called with the loudness, 0...1, several times a second while listening.
+    var onLevel: ((Double) -> Void)? { get set }
 }
 
 // MARK: - Seams under the system recognizer
@@ -54,6 +58,15 @@ protocol AudioSessionControlling: AnyObject {
     func deactivate()
 }
 
+/// What a recognition task reports: the phrase of its chunk so far, and whether the chunk is over.
+struct RecognitionUpdate: @unchecked Sendable { // `Error` alone keeps it from being Sendable; nothing here is mutable.
+    var text: String?
+    /// The recognizer closed the phrase; the next one may begin from an empty text.
+    var endsUtterance = false
+    var isFinal = false
+    var error: Error?
+}
+
 /// One running recognition: results come back through the handler on any queue.
 protocol RecognitionBackend: AnyObject {
     var isAvailable: Bool { get }
@@ -61,7 +74,7 @@ protocol RecognitionBackend: AnyObject {
     /// Returns the closure that cancels the task.
     func startTask(
         request: SFSpeechAudioBufferRecognitionRequest,
-        handler: @escaping @Sendable (_ text: String?, _ isFinal: Bool, _ error: Error?) -> Void
+        handler: @escaping @Sendable (RecognitionUpdate) -> Void
     ) -> @Sendable () -> Void
 }
 
@@ -78,10 +91,17 @@ final class SFRecognitionBackend: RecognitionBackend {
 
     func startTask(
         request: SFSpeechAudioBufferRecognitionRequest,
-        handler: @escaping @Sendable (String?, Bool, Error?) -> Void
+        handler: @escaping @Sendable (RecognitionUpdate) -> Void
     ) -> @Sendable () -> Void {
         let task = recognizer.recognitionTask(with: request) { result, error in
-            handler(result?.bestTranscription.formattedString, result?.isFinal ?? false, error)
+            handler(
+                RecognitionUpdate(
+                    text: result?.bestTranscription.formattedString,
+                    endsUtterance: result?.speechRecognitionMetadata != nil,
+                    isFinal: result?.isFinal ?? false,
+                    error: error
+                )
+            )
         }
         return { task.cancel() }
     }
@@ -135,6 +155,23 @@ final class SystemAudioSession: AudioSessionControlling {
     }
 }
 
+/// The request the microphone feeds. Chunks change under a running tap, which works on the audio thread.
+private final class RequestFeed: Sendable {
+    private let request = OSAllocatedUnfairLock<SFSpeechAudioBufferRecognitionRequest?>(uncheckedState: nil)
+
+    func point(at next: SFSpeechAudioBufferRecognitionRequest?) {
+        request.withLockUnchecked { $0 = next }
+    }
+
+    func append(_ buffer: AVAudioPCMBuffer) {
+        request.withLockUnchecked { $0 }?.append(buffer)
+    }
+
+    func endAudio() {
+        request.withLockUnchecked { $0 }?.endAudio()
+    }
+}
+
 // MARK: - System implementation
 
 /// `SFSpeechRecognizer` over `AVAudioEngine`. The real microphone and the permission prompts only
@@ -144,35 +181,54 @@ final class SystemSpeechRecognizer: SpeechDictating {
     nonisolated static let defaultLocale = Locale(identifier: "ru-RU")
     /// How long `stop()` waits for the recognizer's last result before it gives up on it.
     private static let finalResultGrace: Duration = .seconds(3)
+    /// A chunk that heard nothing and ended sooner than this did not run out, it failed.
+    private static let shortestSilentChunk: Duration = .seconds(5)
 
-    private let backend: RecognitionBackend?
+    var onLevel: ((Double) -> Void)?
+
+    /// Made on the first dictation: a screen builds this class long before anyone speaks.
+    private lazy var backend: RecognitionBackend? = makeBackend()
+    private let makeBackend: () -> RecognitionBackend?
     private let input: AudioInput
     private let session: AudioSessionControlling
     private let notifications: NotificationCenter
-    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private let now: () -> ContinuousClock.Instant
+    private let feed = RequestFeed()
+    private var vocabulary: [String] = []
+    private var transcript = SpeechTranscript()
     private var cancelTask: (@Sendable () -> Void)?
     private var continuation: AsyncThrowingStream<String, Error>.Continuation?
     private var observers: [NSObjectProtocol] = []
+    /// Bumped by every `start()`; a signal of an earlier session changes nothing.
     private var generation = 0
+    /// Bumped by every recognition task; a late result of an earlier chunk changes nothing.
+    private var chunk = 0
+    private var chunkStartedAt = ContinuousClock.now
     private var isStopping = false
 
     init(
-        backend: RecognitionBackend? = SFRecognitionBackend(locale: SystemSpeechRecognizer.defaultLocale),
+        backend: @autoclosure @escaping () -> RecognitionBackend? = SFRecognitionBackend(locale: SystemSpeechRecognizer.defaultLocale),
         input: AudioInput? = nil,
         session: AudioSessionControlling? = nil,
-        notifications: NotificationCenter = .default
+        notifications: NotificationCenter = .default,
+        now: @escaping () -> ContinuousClock.Instant = { ContinuousClock.now }
     ) {
-        self.backend = backend
+        makeBackend = backend
         self.input = input ?? EngineAudioInput()
         self.session = session ?? SystemAudioSession()
         self.notifications = notifications
+        self.now = now
     }
 
     /// Audio stays on the phone whenever the recognizer can do it on the phone.
-    nonisolated static func makeRequest(supportsOnDevice: Bool) -> SFSpeechAudioBufferRecognitionRequest {
+    nonisolated static func makeRequest(
+        supportsOnDevice: Bool, vocabulary: [String] = []
+    ) -> SFSpeechAudioBufferRecognitionRequest {
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.requiresOnDeviceRecognition = supportsOnDevice
+        request.addsPunctuation = true
+        request.contextualStrings = vocabulary
         return request
     }
 
@@ -186,64 +242,107 @@ final class SystemSpeechRecognizer: SpeechDictating {
         return .granted
     }
 
-    func start() throws -> AsyncThrowingStream<String, Error> {
+    func start(vocabulary: [String]) throws -> AsyncThrowingStream<String, Error> {
         guard let backend else { throw SpeechDictationError.unavailable }
         teardown()
         generation += 1
         isStopping = false
+        self.vocabulary = vocabulary
+        transcript = SpeechTranscript()
 
         try session.activate()
-        let request = Self.makeRequest(supportsOnDevice: backend.supportsOnDevice)
-        input.installTap { request.append($0) }
+        // Before the tap: the first buffers already have a request to go to.
+        let request = nextRequest(for: backend)
+        let current = generation
+        input.installTap { [feed, weak self] buffer in
+            feed.append(buffer)
+            let level = VoiceLevel.level(of: buffer)
+            Self.onMain { [weak self] in self?.report(level: level, generation: current) }
+        }
         do {
             try input.start()
         } catch {
             input.removeTap()
+            feed.point(at: nil)
             session.deactivate()
             throw error
         }
-        self.request = request
         // After installTap: the engine behind `configurationChangeSource` exists only from then on.
-        observeInterruptions(generation: generation)
+        observeInterruptions(generation: current)
 
-        let current = generation
-        return AsyncThrowingStream { continuation in
-            self.continuation = continuation
-            self.cancelTask = backend.startTask(request: request) { [weak self] text, isFinal, error in
-                if let text {
-                    continuation.yield(text)
-                }
-                guard isFinal || error != nil else { return }
-                Task { @MainActor [weak self] in
-                    guard let self, self.generation == current else { return }
-                    // A failure after stop() is the recognizer closing, not a fault to report.
-                    if let error, !self.isStopping {
-                        continuation.finish(throwing: error)
-                    } else {
-                        continuation.finish()
-                    }
-                    self.teardown()
-                }
-            }
-        }
+        let (stream, continuation) = AsyncThrowingStream<String, Error>.makeStream()
+        self.continuation = continuation
+        recognize(request, on: backend)
+        return stream
     }
 
     func stop() {
-        guard request != nil, !isStopping else { return }
+        guard continuation != nil, !isStopping else { return }
         isStopping = true
         input.stop()
         input.removeTap()
-        request?.endAudio()
+        feed.endAudio()
         // Nothing more is recorded, so the microphone goes back now: the final result needs no session.
         session.deactivate()
         let current = generation
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: Self.finalResultGrace)
-            guard let self, self.generation == current, self.continuation != nil else { return }
-            self.continuation?.finish()
-            self.teardown()
+            guard let self, self.generation == current else { return }
+            self.finish()
         }
     }
+
+    // MARK: - Chunks
+
+    /// In the order they were sent: a partial result that overtakes the final one would bring old words back.
+    nonisolated private static func onMain(_ work: @escaping @MainActor @Sendable () -> Void) {
+        DispatchQueue.main.async { MainActor.assumeIsolated(work) }
+    }
+
+    private func nextRequest(for backend: RecognitionBackend) -> SFSpeechAudioBufferRecognitionRequest {
+        let request = Self.makeRequest(supportsOnDevice: backend.supportsOnDevice, vocabulary: vocabulary)
+        feed.point(at: request)
+        return request
+    }
+
+    private func recognize(_ request: SFSpeechAudioBufferRecognitionRequest, on backend: RecognitionBackend) {
+        chunk += 1
+        chunkStartedAt = now()
+        let current = chunk
+        cancelTask = backend.startTask(request: request) { [weak self] update in
+            Self.onMain { [weak self] in self?.take(update, of: current, from: backend) }
+        }
+    }
+
+    private func take(_ update: RecognitionUpdate, of source: Int, from backend: RecognitionBackend) {
+        guard source == chunk, let continuation else { return }
+        if let text = update.text {
+            transcript.hear(text, endsUtterance: update.endsUtterance)
+            continuation.yield(transcript.text)
+        }
+        guard update.isFinal || update.error != nil else { return }
+        // A failure after stop() is the recognizer closing, not a fault to report.
+        if isStopping { return finish() }
+        // The microphone is still on: a chunk that heard something or simply ran out is followed by the
+        // next one. One that fails at once would only fail again.
+        guard !transcript.forming.isEmpty || now() - chunkStartedAt >= Self.shortestSilentChunk else {
+            return finish(throwing: update.error)
+        }
+        transcript.closeChunk()
+        recognize(nextRequest(for: backend), on: backend)
+    }
+
+    private func report(level: Double, generation signalled: Int) {
+        guard signalled == generation, continuation != nil, !isStopping else { return }
+        onLevel?(level)
+    }
+
+    private func finish(throwing error: Error? = nil) {
+        continuation?.finish(throwing: error)
+        teardown()
+    }
+
+    // MARK: - Interruptions
 
     /// A call, Siri, another app or an unplugged headset: end the stream so the screen can say so.
     private func observeInterruptions(generation current: Int) {
@@ -275,9 +374,8 @@ final class SystemSpeechRecognizer: SpeechDictating {
     /// must not turn the final phrase into a fault. A signal queued for an earlier session must not
     /// end the next one.
     private func interrupt(generation signalled: Int) {
-        guard signalled == generation, let continuation, !isStopping else { return }
-        continuation.finish(throwing: SpeechDictationError.interrupted)
-        teardown()
+        guard signalled == generation, continuation != nil, !isStopping else { return }
+        finish(throwing: SpeechDictationError.interrupted)
     }
 
     private func teardown() {
@@ -290,7 +388,7 @@ final class SystemSpeechRecognizer: SpeechDictating {
         input.removeTap()
         cancelTask?()
         cancelTask = nil
-        request = nil
+        feed.point(at: nil)
         continuation = nil
         session.deactivate()
     }

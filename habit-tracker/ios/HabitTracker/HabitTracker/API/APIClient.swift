@@ -2,6 +2,8 @@
 // summary: URLSession async/await HTTP client; /api/v1 JSON; EntriesAPI/CategoryDetailAPI refine a shared EntryMutationAPI base (list/patch/delete); CategoryDetailAPI exposes GET /table; TodayAPI adds GET /categories/{id}/streak; InsightsAPI adds POST/GET /insights; createEntry forwards an optional Idempotency-Key header; request helpers are internal for APIClient+<Feature>.swift extensions; APIClient.live() is the single production factory
 // [review:need-review] PHASE-03/310
 // summary: PHASE-03/310 — `send` notes every request that is not a GET in `ServerWrites` when it ends, so cached snapshots read before it are not taken as recent
+// [review:need-review] PHASE-03/327, PHASE-03/329
+// summary: PHASE-03/327 — no answer of the server is kept in the system's HTTP cache on the phone's disk (`offDisk` is the session of every client); the words of the errors in Russian
 import Foundation
 import os
 
@@ -94,19 +96,32 @@ extension APIClientError {
     var userMessage: String {
         switch self {
         case .invalidBaseURL:
-            return "Invalid server address"
+            return "Адрес сервера не подходит"
         case .unauthorized:
-            return "Invalid API key (401)"
+            return "Сервер не принял ключ (401)"
         case .timeout:
-            return "Connection timed out"
+            return "Сервер не ответил вовремя"
         case .transport(let code):
-            return "Network error (\(code))"
+            return "Нет связи с сервером (\(code))"
         case .unexpectedStatus(let status):
-            return "Server returned status \(status)"
+            return "Сервер ответил ошибкой \(status)"
         case .invalidResponse:
-            return "Invalid server response"
+            return "Непонятный ответ сервера"
         }
     }
+}
+
+extension URLSession {
+    /// Every request of the app. The shared session keeps each answer in Cache.db on the phone, and these are
+    /// a journal, conversations, health and training: what a screen may keep on the disk is decided by
+    /// `CacheStore`, not by the system.
+    static let offDisk: URLSession = {
+        // Builds before this one used the shared session: their copies go now.
+        URLCache.shared.removeAllCachedResponses()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        return URLSession(configuration: configuration)
+    }()
 }
 
 /// Thin async HTTP client for the Habit Tracker backend.
@@ -125,7 +140,7 @@ final class APIClient {
     init(
         baseURL: URL,
         apiKeyProvider: @escaping () -> String?,
-        session: URLSession = .shared,
+        session: URLSession = .offDisk,
         timeout: TimeInterval = APIClient.defaultTimeout
     ) {
         self.baseURL = baseURL
@@ -176,7 +191,7 @@ extension APIClient {
         timeout: TimeInterval = APIClient.defaultTimeout,
         defaults: UserDefaults = .standard,
         keychain: KeychainStore = KeychainStore(),
-        session: URLSession = .shared
+        session: URLSession = .offDisk
     ) -> APIClient? {
         let address = defaults.string(forKey: SettingsViewModel.serverAddressDefaultsKey) ?? ""
         guard let baseURL = makeBaseURL(from: address) else {

@@ -196,7 +196,7 @@ final class CategoriesViewModelTests: XCTestCase {
         let ok = await viewModel.createCategory(CategoryDraft(name: "X"))
 
         XCTAssertFalse(ok)
-        XCTAssertEqual(viewModel.saveErrorMessage, "Invalid API key (401)")
+        XCTAssertEqual(viewModel.saveErrorMessage, "Сервер не принял ключ (401)")
         XCTAssertTrue(viewModel.categories.isEmpty)
     }
 

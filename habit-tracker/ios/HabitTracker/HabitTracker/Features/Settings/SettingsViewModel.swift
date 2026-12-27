@@ -38,7 +38,7 @@ final class SettingsViewModel: ObservableObject {
     init(
         keychain: KeychainStore = KeychainStore(),
         defaults: UserDefaults = .standard,
-        session: URLSession = .shared,
+        session: URLSession = .offDisk,
         authenticator: BiometricAuthenticating = LocalAuthenticator(),
         biometricSession: BiometricSession = .shared
     ) {

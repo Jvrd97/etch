@@ -1,5 +1,6 @@
-// [review:need-review] PHASE-01/213, PHASE-01/208, PHASE-03/227, PHASE-03/230, PHASE-03/250
+// [review:need-review] PHASE-01/213, PHASE-01/208, PHASE-03/227, PHASE-03/230, PHASE-03/250, PHASE-03/329
 // summary: day-summary screen — pick the day (today by default, the project's chevron navigator), speak or type it, parse it into a draft (cancellable), review it with every row switchable, then write the checked part; dictation stops when the app leaves the foreground; the screen cannot be left over an unconfirmed write without asking (the sheet: Close button, swipe off; the pushed page: own Back button, swipe back off); an already-applied key (409) ends in a card, not a dead retry button; no NavigationStack of its own; on the More stack a retainer keeps a model with an unconfirmed write across a pop the system makes on its own, and the screen tells the root it must not be popped, each instance under its own token (#230, #250); the retainer adopts the model the screen shows and lets it go after an ordinary exit; the two-finger escape asks like the screen's own Back; the Today sheet hands Today its callback only when the sheet sent a write (applied, 409 or a Close over an unanswered one), so a plain Close leaves Today as it was; a late answer of an old sheet's write closes only its own sheet, and a second close does not forget the first (VoiceDayPresentation, #250)
+// summary: PHASE-03/329 — the live words form inside the text field, lime bars show that the phone hears, a refused microphone leads to iOS Settings
 import SwiftUI
 
 /// The page pushed from More. It owns its view model, so leaving it drops the idempotency key of a
@@ -56,6 +57,10 @@ struct DailySummaryContent: View {
     @FocusState private var textFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
 
+    private static let fieldMinHeight: CGFloat = 156
+    /// How far `UITextView` keeps its text from its own edges.
+    private static let editorTextInset = CGSize(width: 5, height: 8)
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DS.Spacing.lg) {
@@ -76,11 +81,11 @@ struct DailySummaryContent: View {
         .dsScreenBackground()
         .task { await viewModel.loadCategories() }
         .onDisappear {
-            viewModel.stopDictation()
+            viewModel.dictation.stop()
             viewModel.cancelDraft()
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { viewModel.stopDictationForBackground() }
+            if phase != .active { viewModel.dictation.stopForBackground() }
         }
     }
 
@@ -122,22 +127,24 @@ struct DailySummaryContent: View {
         VStack(alignment: .leading, spacing: DS.Spacing.sm) {
             Button {
                 textFocused = false
-                Task { await viewModel.toggleDictation() }
+                Task { await viewModel.dictation.toggle() }
             } label: {
-                Label(
-                    viewModel.isListening ? "Слушаю, остановить" : "Говорить",
-                    systemImage: viewModel.isListening ? "stop.fill" : "mic.fill"
-                )
+                HStack(spacing: DS.Spacing.md) {
+                    Label(
+                        viewModel.dictation.isListening ? "Слушаю, остановить" : "Говорить",
+                        systemImage: viewModel.dictation.isListening ? "stop.fill" : "mic.fill"
+                    )
+                    if viewModel.dictation.isListening {
+                        VoiceLevelBars(meter: viewModel.dictation.meter)
+                    }
+                }
             }
-            .buttonStyle(LimeButtonStyle(prominent: !viewModel.isListening))
+            .buttonStyle(LimeButtonStyle(prominent: !viewModel.dictation.isListening))
             .frame(minHeight: 44)
             .accessibilityIdentifier("dailySummary.dictate")
 
-            if let message = viewModel.speechMessage {
-                Text(message)
-                    .font(DS.Typography.caption)
-                    .foregroundStyle(DS.Palette.warning)
-                    .accessibilityIdentifier("dailySummary.speechMessage")
+            if let problem = viewModel.dictation.problem {
+                VoiceProblemView(problem: problem)
             }
         }
     }
@@ -147,35 +154,46 @@ struct DailySummaryContent: View {
             Text("Что было за день")
                 .font(DS.Typography.caption)
                 .foregroundStyle(DS.Palette.textSecondary)
-            ZStack(alignment: .topLeading) {
-                TextEditor(text: $viewModel.transcript)
-                    .focused($textFocused)
-                    .scrollContentBackground(.hidden)
-                    .font(DS.Typography.body)
-                    .foregroundStyle(DS.Palette.textPrimary)
-                    .frame(minHeight: 140)
-                    .padding(DS.Spacing.sm)
-                    .accessibilityIdentifier("dailySummary.transcript")
-                if viewModel.transcript.isEmpty {
-                    Text("Например: съел борщ и котлету, отжался 30 раз")
-                        .font(DS.Typography.body)
-                        .foregroundStyle(DS.Palette.textDisabled)
-                        .padding(.horizontal, DS.Spacing.md)
-                        .padding(.vertical, DS.Spacing.md + 2)
-                        .allowsHitTesting(false)
+            Group {
+                if viewModel.dictation.isLive {
+                    VoiceLiveText(text: viewModel.transcript, dictation: viewModel.dictation) {
+                        viewModel.dictation.commitNow()
+                        textFocused = true
+                    }
+                    // The insets of the editor's own text, so the words do not move when it comes back.
+                    .padding(.horizontal, DS.Spacing.sm + Self.editorTextInset.width)
+                    .padding(.vertical, DS.Spacing.sm + Self.editorTextInset.height)
+                } else {
+                    transcriptEditor
                 }
             }
+            .frame(maxWidth: .infinity, minHeight: Self.fieldMinHeight, alignment: .topLeading)
             .background(DS.Palette.surface)
             .clipShape(RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
-                    .stroke(DS.Palette.cardStroke, lineWidth: 1)
+                    .stroke(viewModel.dictation.isListening ? DS.Palette.lime.opacity(0.5) : DS.Palette.cardStroke, lineWidth: 1)
             )
-            if !viewModel.interim.isEmpty {
-                Text(viewModel.interim)
-                    .font(DS.Typography.caption)
+        }
+    }
+
+    private var transcriptEditor: some View {
+        ZStack(alignment: .topLeading) {
+            TextEditor(text: $viewModel.transcript)
+                .focused($textFocused)
+                .scrollContentBackground(.hidden)
+                .font(DS.Typography.body)
+                .foregroundStyle(DS.Palette.textPrimary)
+                .frame(minHeight: Self.fieldMinHeight - 2 * DS.Spacing.sm)
+                .padding(DS.Spacing.sm)
+                .accessibilityIdentifier("dailySummary.transcript")
+            if viewModel.transcript.isEmpty {
+                Text("Например: съел борщ и котлету, отжался 30 раз")
+                    .font(DS.Typography.body)
                     .foregroundStyle(DS.Palette.textDisabled)
-                    .accessibilityIdentifier("dailySummary.interim")
+                    .padding(.horizontal, DS.Spacing.sm + Self.editorTextInset.width)
+                    .padding(.vertical, DS.Spacing.sm + Self.editorTextInset.height)
+                    .allowsHitTesting(false)
             }
         }
     }

@@ -51,10 +51,10 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        NSHealthShareUsageDescription: Habit Tracker читает данные здоровья, чтобы показать ваши метрики.
+        NSHealthShareUsageDescription: Etch читает данные здоровья, чтобы показать ваши метрики.
         NSMicrophoneUsageDescription: Etch слушает микрофон, пока вы диктуете итог дня или сообщение в чат.
         NSSpeechRecognitionUsageDescription: Etch превращает сказанное в текст, чтобы вы могли его поправить и сохранить.
-        NSFaceIDUsageDescription: Habit Tracker проверяет Face ID, прежде чем открыть приложение и ключ API.
+        NSFaceIDUsageDescription: Etch проверяет Face ID, прежде чем открыть приложение и ключ API.
         # Dev app talks to a local backend over plain HTTP (localhost / Tailscale IP).
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true

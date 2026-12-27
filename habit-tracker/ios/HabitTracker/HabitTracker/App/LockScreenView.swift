@@ -55,7 +55,7 @@ struct LockScreenView: View {
             Image(systemName: "faceid")
                 .font(.system(size: 64))
                 .foregroundStyle(DS.Palette.lime)
-            Text("Habit Tracker заблокирован")
+            Text("Etch заблокирован")
                 .font(DS.Typography.section)
                 .foregroundStyle(DS.Palette.textPrimary)
             if let message = controller.message {

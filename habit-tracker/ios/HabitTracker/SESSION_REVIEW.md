@@ -929,6 +929,20 @@ Avoid-стрик карточка «N дней чистый» на экране 
 
 Файлы (4 mod). `Cache/OutboxQueue.swift`: попытка без сверки с /day бывает только в пределах `quietPeriod` от нажатия (`!isOverdue`). Остановленный flush снимает это право у всех записей, которые остались ждать. Так отметка за упавшей записью или замена неотправленной, ушедшая позже, сначала читает день, и сдвинутая на вебе отметка получает отказ `markChangedReason`, а не перезапись. Ещё в этом файле `retryDelays` стал `nonisolated` (предупреждение Swift 6). `TodayViewModel`: запись другого дня не кладётся в наложение. Тесты: +3 в `OptimisticWritesTests` (отметка за упавшей записью, замена после quietPeriod, голый PUT сразу после нажатия). Мутация: со старым условием падают оба теста блокера. Проверки: полный xcodebuild test на swarm-mobile-02 1267/0.
 
+## 2026-12-27 — #329 чат с AI и голосовой ввод
+
+Файлы (27: 14 new, 13 mod; `SpeechDictation.swift` переехал из `Features/DailySummary` в `Features/Voice`).
+
+Голос — новая папка `Features/Voice/`: `SpeechDictation.swift` (mod: пунктуация и словарь в каждом запросе, громкость из буфера микрофона, кусок распознавания, который кончился сам, сменяется следующим под тем же микрофоном), `VoiceText.swift` (new: склейка фразы с текстом, слова между кусками, живой текст приглушённым цветом), `Dictation.swift` (new: кнопка микрофона для любого экрана, причины отказа), `VoiceLevel.swift` (new: громкость 0...1 и полоски), `SpeechVocabulary.swift` (new: названия категорий и полей из снимка «Сегодня», до 100), `VoiceViews.swift` (new).
+
+Чат: `ChatViewModel.swift` (mod: «Стоп», возврат неушедшего текста, «Повторить», ход живёт дольше экрана и закрывается вместе с моделью; после «Стоп» модель читает ход с сервера и закрывает его через `reset`, если сервер держит строку открытой), `ChatFeed.swift` (new: повторённый вопрос стоит на экране один раз), `ChatMarkdown.swift` и `ChatMarkdownView.swift` (new: блоки Markdown), `ChatComposer.swift` (new), `ChatView.swift`, `ChatMessageViews.swift`, `ChatHistoryView.swift` (mod), `API/APIClient+Chat.swift`, `API/DTOs+Chat.swift` (mod).
+
+Находка: общий `URLSession.shared` клал ответы чата в `Library/Caches/…/Cache.db`. Чат и «Итог дня» ходят через `URLSession.offDisk`, старые копии он удаляет при первом обращении.
+
+«Итог дня»: `DailySummaryViewModel.swift`, `DailySummaryView.swift` (mod: общая диктовка, живой текст внутри поля).
+
+Тесты: `ChatTurnTests`, `ChatFeedTests`, `ChatMarkdownTests`, `DictationTests`, `VoiceTextTests` (new); `ChatViewModelTests`, `ChatAPIClientTests`, `SystemSpeechRecognizerTests`, `DailySummaryViewModelTests` (mod).
+
 ## 2026-12-27 — #327 свежий вид, сводка в центре, графики с «Сегодня»
 
 Вид: `DesignSystem/DesignSystem.swift` (палитра из макета сводки, системные стили текста, `DSSectionHeader`, `DSIconTile`, `DSProgressRing`, `DSChip`, `dsField()`), `DashboardComponents.swift` (берёт цвета из DS), `LaunchBackground.colorset` и `project.yml` (стартовый экран цвета приложения вместо белого). Вкладки: `App/AppNavigation.swift`, `App/RootView.swift` (Сегодня, День, Сводка, Чат, Ещё; «Ещё» группами; одна `TodayViewModel` на «Сегодня» и сводку). Сводка: `DashboardView.swift` (карточка дня сверху, здоровье открывается отсюда), `Features/Today/TodayGlance.swift` (new). Графики: `Features/Charts/*` (new: одно чтение на 90 дней, периоды 7/30/90), столбики за 14 дней на карточке привычки — только в памяти. Русские надписи: Journal, Entries, Table, Categories, Settings, правка записи, общие сообщения моделей.
@@ -953,3 +967,13 @@ Avoid-стрик карточка «N дней чистый» на экране 
 - `HabitTracker/App/RootView.swift`, `Features/Dashboard/DashboardView.swift`, `Features/Day/DayView.swift` (mod) — утром экраны перечитывают новый день.
 - `HabitTracker/Features/Charts/{ChartsView,ChartsViewModel}.swift` (mod) — возврат из графика ничего не читает.
 - `HabitTrackerTests/{WorkoutPlanTests,EtchRefreshTests}.swift` (mod) — медленные ответы, обрыв, чужой список, столбики «Сегодня».
+||||||| 3585f4a
+
+## 2026-12-27 — слияние #329 с #327 и #328
+
+- `HabitTracker/API/APIClient.swift` (mod) — `URLSession.offDisk` стоит по умолчанию у каждого клиента: ответы сервера не ложатся в `Cache.db`, старые копии стираются при первом обращении; ошибки сети по-русски.
+- `HabitTracker/App/RootView.swift` (mod) — модель чата живёт в корне, ответ доходит и при другой вкладке.
+- `HabitTracker/App/{LockScreenView,LockController}.swift`, `project.yml` (mod) — приложение называет себя Etch.
+- `HabitTrackerTests/APIClientLiveTests.swift` (mod) — ни один клиент не держит ответы на диске.
+
+Весь набор: 1390, 0 падений (iPhone 17, iOS 27.2). `Cache.db` после запуска: 0 ответов.

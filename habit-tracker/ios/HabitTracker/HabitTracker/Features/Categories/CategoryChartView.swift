@@ -92,8 +92,8 @@ struct CategoryChartView: View {
                 // One line gets a soft fill under it; several would only cover each other.
                 if names.count == 1, let color = colors.first {
                     AreaMark(
-                        x: .value("Day", sample.date, unit: .day),
-                        y: .value("Value", sample.value)
+                        x: .value("День", sample.date, unit: .day),
+                        y: .value("Значение", sample.value)
                     )
                     .interpolationMethod(.monotone)
                     .foregroundStyle(
@@ -101,12 +101,12 @@ struct CategoryChartView: View {
                     )
                 }
                 LineMark(
-                    x: .value("Day", sample.date, unit: .day),
-                    y: .value("Value", sample.value)
+                    x: .value("День", sample.date, unit: .day),
+                    y: .value("Значение", sample.value)
                 )
-                .foregroundStyle(by: .value("Series", sample.series))
+                .foregroundStyle(by: .value("Ряд", sample.series))
                 .interpolationMethod(.monotone)
-                .symbol(by: .value("Series", sample.series))
+                .symbol(by: .value("Ряд", sample.series))
             }
             .chartForegroundStyleScale(domain: names, range: colors)
             .chartLegend(position: .bottom, alignment: .leading)
@@ -147,8 +147,8 @@ struct CategoryChartView: View {
         } else {
             Chart(samples) { sample in
                 BarMark(
-                    x: .value("Day", sample.date, unit: .day),
-                    y: .value("Done", sample.done)
+                    x: .value("День", sample.date, unit: .day),
+                    y: .value("Сделано", sample.done)
                 )
                 .foregroundStyle(DS.Palette.lime)
                 .cornerRadius(DS.Radius.chip / 3)

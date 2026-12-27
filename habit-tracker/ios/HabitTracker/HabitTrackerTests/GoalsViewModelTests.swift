@@ -325,7 +325,6 @@ final class GoalsViewModelTests: XCTestCase {
         )
         XCTAssertEqual(model.board, GoalsFixtures.empty)
         XCTAssertFalse(model.isAdding)
-        XCTAssertFalse(model.formError?.contains("Network error") ?? true)
     }
 
     func testServerRefusalShowsItsRussianReason() async {

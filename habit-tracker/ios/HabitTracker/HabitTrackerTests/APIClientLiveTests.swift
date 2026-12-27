@@ -110,4 +110,15 @@ final class APIClientLiveTests: XCTestCase {
             "http://100.64.0.1:8000/base/api/v1/probe?q=1"
         )
     }
+
+    /// The system cache would keep the journal, the chat and the training in Cache.db whatever the screens decide.
+    func testNoClientOfTheAppKeepsAnswersOnTheDisk() throws {
+        defaults.set("http://localhost:8000", forKey: SettingsViewModel.serverAddressDefaultsKey)
+        let screens = try XCTUnwrap(APIClient.live(defaults: defaults))
+        let plain = APIClient(baseURL: try XCTUnwrap(URL(string: "http://localhost:8000")), apiKeyProvider: { nil })
+        for client in [screens, plain] {
+            XCTAssertNil(client.session.configuration.urlCache)
+            XCTAssertFalse(client.session === URLSession.shared)
+        }
+    }
 }

@@ -94,7 +94,7 @@ final class AppLockController: ObservableObject {
         defer { isAuthenticating = false }
         do {
             let context = try await authenticator.authenticate(
-                reason: "Открыть Habit Tracker",
+                reason: "Открыть Etch",
                 allowPasscode: settings.allowsPasscode
             )
             session.start(with: context)

@@ -1,5 +1,6 @@
-// [review:need-review] PHASE-01/212
+// [review:need-review] PHASE-01/212, PHASE-03/329
 // summary: chat endpoints — conversation list/create/read/reset/delete, plan read/apply/dismiss, and one turn as an AsyncThrowingStream of SSE events read with URLSession.bytes (cancelled with the consuming task)
+// summary: PHASE-03/329 — which refusals leave a stored question behind
 import Foundation
 
 /// API surface needed by the Chat screen; `APIClient` is the production implementation.
@@ -25,8 +26,13 @@ protocol ChatAPI {
 /// `409` — the conversation still has a running turn (no code in the body), `429` —
 /// no free slot (`chat_slots_busy`), `502`/`503` — the model backend is down.
 struct ChatTurnRefusal: Error, Equatable {
+    /// The model failed before its first word: by then the question and the failed answer are stored.
+    private static let modelFailedStatus = 502
+
     let status: Int
     let code: String?
+
+    var isStored: Bool { status == Self.modelFailedStatus }
 }
 
 extension APIClient: ChatAPI {

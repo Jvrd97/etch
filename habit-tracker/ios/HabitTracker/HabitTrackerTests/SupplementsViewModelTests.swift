@@ -139,7 +139,7 @@ final class SupplementsViewModelTests: XCTestCase {
 
         await model.load()
 
-        XCTAssertEqual(model.state, .failure("Server returned status 500"))
+        XCTAssertEqual(model.state, .failure("Сервер ответил ошибкой 500"))
     }
 
     func testOfflineShowsTheCachedListWithItsMoment() async {
@@ -182,7 +182,7 @@ final class SupplementsViewModelTests: XCTestCase {
 
         await model.load()
 
-        XCTAssertEqual(model.state, .failure("Network error (\(URLError.notConnectedToInternet.rawValue))"))
+        XCTAssertEqual(model.state, .failure("Нет связи с сервером (\(URLError.notConnectedToInternet.rawValue))"))
     }
 
     func testTheServersRuleComesWithTheListAndIsKept() async throws {
@@ -552,7 +552,7 @@ final class SupplementsViewModelTests: XCTestCase {
         let added = await model.add(draft)
 
         XCTAssertFalse(added)
-        XCTAssertEqual(model.errorMessage, "Server returned status 422")
+        XCTAssertEqual(model.errorMessage, "Сервер ответил ошибкой 422")
     }
 }
 

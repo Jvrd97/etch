@@ -100,7 +100,7 @@ final class TableViewModelTests: XCTestCase {
         guard case .failure(let message) = viewModel.state else {
             return XCTFail("Expected failure state, got \(viewModel.state)")
         }
-        XCTAssertEqual(message, "Connection timed out")
+        XCTAssertEqual(message, "Сервер не ответил вовремя")
     }
 
     func testNotConfiguredProviderYieldsFailure() async {
@@ -161,7 +161,7 @@ final class TableViewModelTests: XCTestCase {
 
         XCTAssertEqual(viewModel.state, .loaded)
         XCTAssertEqual(viewModel.grid.rows.map(\.date), ["2026-07-23"])
-        XCTAssertEqual(viewModel.loadOlderErrorMessage, "Invalid API key (401)")
+        XCTAssertEqual(viewModel.loadOlderErrorMessage, "Сервер не принял ключ (401)")
     }
 
     func testFetchCellEntriesQueriesCategoryAndDate() async throws {

@@ -60,7 +60,7 @@ final class DayViewModelTests: XCTestCase {
     func testLoadFailureShowsMessage() async {
         api.fetchResults = [.failure(APIClientError.unauthorized)]
         await viewModel.load()
-        XCTAssertEqual(viewModel.state, .failure("Invalid API key (401)"))
+        XCTAssertEqual(viewModel.state, .failure("Сервер не принял ключ (401)"))
     }
 
     func testNotConfiguredWithoutClient() async {
@@ -119,7 +119,7 @@ final class DayViewModelTests: XCTestCase {
         await viewModel.cycleMark(DayFixtures.taskID)
 
         XCTAssertEqual(viewModel.state(of: DayFixtures.taskID), "done", "rolled back to the previous mark")
-        XCTAssertEqual(viewModel.actionError, "Network error (-1009)")
+        XCTAssertEqual(viewModel.actionError, "Нет связи с сервером (-1009)")
     }
 
     func testMarkRereadsTheDayForCounts() async throws {
@@ -280,7 +280,7 @@ final class DayViewModelTests: XCTestCase {
 
         XCTAssertTrue(viewModel.isNotebookDirty)
         XCTAssertEqual(viewModel.notebook, "Не потерять")
-        XCTAssertEqual(viewModel.actionError, "Блокнот за \(DayFormat.title(of: "2026-10-25")) не сохранился: Connection timed out")
+        XCTAssertEqual(viewModel.actionError, "Блокнот за \(DayFormat.title(of: "2026-10-25")) не сохранился: Сервер не ответил вовремя")
     }
 
     func testRereadAfterAMarkKeepsUnsavedNotebookText() async {
@@ -758,7 +758,7 @@ final class DayViewModelTests: XCTestCase {
 
         XCTAssertEqual(api.closingCalls.count, 2)
         XCTAssertEqual(api.closingCalls[0].key, api.closingCalls[1].key)
-        XCTAssertEqual(viewModel.actionError, "Connection timed out")
+        XCTAssertEqual(viewModel.actionError, "Сервер не ответил вовремя")
     }
 
     func testMinutesThatAreNotANumberAreRefusedBeforeTheRequest() async {
@@ -950,7 +950,7 @@ final class DayViewModelTests: XCTestCase {
 
         await viewModel.rereadInPlace(reportingFailure: true)
 
-        XCTAssertEqual(viewModel.actionError, "\(DayViewModel.refreshFailedMessage): Connection timed out")
+        XCTAssertEqual(viewModel.actionError, "\(DayViewModel.refreshFailedMessage): Сервер не ответил вовремя")
         XCTAssertEqual(viewModel.state, .loaded)
         XCTAssertEqual(viewModel.shownDate, "2026-10-25")
     }

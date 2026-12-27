@@ -28,9 +28,9 @@
 		<true/>
 	</dict>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Habit Tracker проверяет Face ID, прежде чем открыть приложение и ключ API.</string>
+	<string>Etch проверяет Face ID, прежде чем открыть приложение и ключ API.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Habit Tracker читает данные здоровья, чтобы показать ваши метрики.</string>
+	<string>Etch читает данные здоровья, чтобы показать ваши метрики.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Etch слушает микрофон, пока вы диктуете итог дня или сообщение в чат.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
