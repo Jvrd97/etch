@@ -1,5 +1,6 @@
-# [review:need-review] PHASE-03/92
+# [review:need-review] PHASE-03/92, PHASE-03/325
 # summary: the training tables — `training_day` (one row per date, the frontmatter keys `planned_<date>`/`done_<date>`/`skipped_<date>` unrolled into columns), `training_state` as a single derived snapshot with `recomputed_at`, `body_complaint` (a symptom for a gate, never a diagnosis) and `personal_record`
+# summary: PHASE-03/325 — `workout_plan`, the training of one date as a list of movements with a status, proposed by the model or written by the person
 from __future__ import annotations
 
 import uuid
@@ -12,6 +13,7 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -36,10 +38,16 @@ __all__ = [
     "PATTERN_PUSH",
     "PATTERN_RUN",
     "TRAINING_STATE_ID",
+    "WORKOUT_ACCEPTED",
+    "WORKOUT_DONE",
+    "WORKOUT_PROPOSED",
+    "WORKOUT_SKIPPED",
+    "WORKOUT_SOURCE_AI",
     "BodyComplaint",
     "PersonalRecord",
     "TrainingDay",
     "TrainingState",
+    "WorkoutPlan",
 ]
 
 # The movement patterns the canon rotates. Strings rather than an enum, and
@@ -69,6 +77,15 @@ TRAINING_STATE_ID = 1
 COMPLAINT_OPEN = "open"
 COMPLAINT_CLOSED = "closed"
 COMPLAINT_STATUSES: tuple[str, ...] = (COMPLAINT_OPEN, COMPLAINT_CLOSED)
+
+WORKOUT_PROPOSED = "proposed"
+WORKOUT_ACCEPTED = "accepted"
+WORKOUT_DONE = "done"
+WORKOUT_SKIPPED = "skipped"
+
+# The one source the server writes itself; `manual` and `mcp` are named by the
+# client that sent the plan.
+WORKOUT_SOURCE_AI = "ai"
 
 
 class TrainingDay(Base):
@@ -286,3 +303,74 @@ class PersonalRecord(Base):
 
     def __repr__(self) -> str:
         return f"<PersonalRecord(exercise='{self.exercise}', on={self.achieved_on})>"
+
+
+class WorkoutPlan(Base):
+    """
+    The training of one date: what to do, set by set, and how far it got.
+
+    Separate from `training_day` on purpose. `training_day` is what the state of
+    the body is folded from, and a proposal nobody accepted is not a fact about
+    the body: only `done` and `skipped` cross over, through
+    `app.crud.workout_plan`.
+
+    `day_before` is what makes that crossing reversible: the plan's fields of
+    `training_day` as they were before `done` or `skipped` wrote over them, `{}`
+    when the date had no row. NULL while the plan has nothing in the day.
+
+    `rir`, `volume_factor`, `excluded` and `gates` are the answer of
+    `app.training.gates` at the moment the plan was written. They are stored
+    rather than recomputed on read, because a gate that closes later must not
+    rewrite why the plan is what it is.
+    """
+
+    __tablename__ = "workout_plan"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('proposed', 'accepted', 'done', 'skipped')",
+            name="ck_workout_plan_status",
+        ),
+        CheckConstraint(
+            "source IN ('ai', 'manual', 'mcp')", name="ck_workout_plan_source"
+        ),
+    )
+
+    day_date: Mapped[date_type] = mapped_column(
+        Date, ForeignKey("day.date", ondelete="CASCADE"), primary_key=True
+    )
+    status: Mapped[str] = mapped_column(String(16))
+    source: Mapped[str] = mapped_column(String(16))
+    title: Mapped[str] = mapped_column(Text)
+    minutes: Mapped[int] = mapped_column(Integer)
+    why: Mapped[str] = mapped_column(Text, default="", server_default="")
+    rir: Mapped[str] = mapped_column(Text)
+    volume_factor: Mapped[float] = mapped_column(Float)
+
+    # `[{name, pattern, sets, reps, weight_kg, note, done_sets}]` in the order of
+    # the training. JSONB rather than a child table for the reason `sets` above
+    # is: read together, written together, never joined against.
+    exercises: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, default=list, server_default="[]"
+    )
+    excluded: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, default=list, server_default="[]"
+    )
+    gates: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, default=list, server_default="[]"
+    )
+    # `none_as_null`: «nothing to give back» is SQL NULL, not the JSON one. The
+    # ignore: the constructor of JSONB carries no annotations in SQLAlchemy 2.0.23.
+    day_before: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True),  # type: ignore[no-untyped-call]
+        nullable=True,
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    def __repr__(self) -> str:
+        return f"<WorkoutPlan(date={self.day_date}, status='{self.status}')>"

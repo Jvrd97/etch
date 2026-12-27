@@ -1,5 +1,7 @@
-# [review:need-review] PHASE-03/92
+# [review:need-review] PHASE-03/92, PHASE-03/325
 # summary: GET/PUT /training/state (the snapshot recomputed on every read, plus the gated suggestion), GET/POST/PATCH /body-complaints (a symptom opens a gate, closing it reopens the movements) and GET/POST /personal-records
+# summary: PHASE-03/325 — /training/plan/{date}: the read with the movements allowed that day, the proposal by the model (409 taken, 503 no backend, 502 unusable answer), the write of a person's plan and the acceptance of a proposed one (422 on a movement a complaint closed), its status and its progress; no wish, complaint or answer reaches a log line
+# summary: PHASE-03/325, round 3 — a finished training is not replaced by PUT (409, back to `accepted` first), a known movement is stored under the pattern of the catalogue, and a body whose refusal cannot be printed back is a 422 without the echo
 """
 Ручки тренировки.
 
@@ -12,17 +14,44 @@
 **Жалоба закрывается `PATCH`-ем, а не удалением.** Восемь дней, на которые
 переезжала проверка плеча, — часть истории, и строка, которая просто исчезла бы,
 унесла бы их с собой.
+
+**План дня предлагает модель, решает человек** (`#325`). Удаления у плана нет:
+день без тренировки — это `skipped`, и он двигает счётчик пропусков; ненужное
+предложение заменяется следующим `propose` или своим `PUT`.
 """
 
+import logging
+from collections.abc import Callable, Coroutine, Iterable, Sequence
+from datetime import date
+from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import get_llm_client
 from app.core.database import get_db
 from app.core.daytime import today_local
+from app.crud import day as day_crud
 from app.crud import training as training_crud
-from app.models.training import COMPLAINT_STATUSES, COMPLAINT_CLOSED, BodyComplaint
+from app.crud import workout_plan as workout_crud
+from app.day.rules import NoRuleForDate
+from app.llm.client import LLMClient, LLMError
+from app.llm.workout_plan import WorkoutPlanError, propose_workout, still_allowed
+from app.models.training import (
+    COMPLAINT_CLOSED,
+    COMPLAINT_STATUSES,
+    WORKOUT_ACCEPTED,
+    WORKOUT_DONE,
+    WORKOUT_PROPOSED,
+    WORKOUT_SKIPPED,
+    WORKOUT_SOURCE_AI,
+    BodyComplaint,
+    WorkoutPlan,
+)
 from app.schemas.training import (
     BodyComplaintIn,
     BodyComplaintPatch,
@@ -35,9 +64,54 @@ from app.schemas.training import (
     TrainingStateIn,
     TrainingStateResponse,
 )
-from app.training.gates import Suggestion, suggest
+from app.schemas.workout_plan import (
+    AllowedExerciseResponse,
+    WorkoutPlanDayResponse,
+    WorkoutPlanIn,
+    WorkoutPlanResponse,
+    WorkoutProgressIn,
+    WorkoutProposeIn,
+    WorkoutStatusIn,
+)
+from app.training.gates import Suggestion, complaint_reason, pattern_of, suggest
 
-router = APIRouter(tags=["training"])
+logger = logging.getLogger(__name__)
+
+
+class PrintableRefusalRoute(APIRoute):
+    """
+    A 422 that survives the value it refuses.
+
+    FastAPI echoes the refused `input` in the answer, and half of a surrogate
+    pair or a NaN, both of which JSON text can carry in, cannot be written back
+    out: the refusal itself failed and the client got a 500. Such an echo is
+    dropped; every other refusal is answered exactly as before.
+    """
+
+    def get_route_handler(
+        self,
+    ) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handle = super().get_route_handler()
+
+        async def answer(request: Request) -> Response:
+            try:
+                return await handle(request)
+            except RequestValidationError as error:
+                try:
+                    return await request_validation_exception_handler(request, error)
+                except ValueError:  # UnicodeEncodeError is one as well
+                    silent = [
+                        {key: value for key, value in one.items() if key != "input"}
+                        for one in error.errors()
+                    ]
+                    return await request_validation_exception_handler(
+                        request, RequestValidationError(silent)
+                    )
+
+        return answer
+
+
+router = APIRouter(tags=["training"], route_class=PrintableRefusalRoute)
 
 
 def _suggestion(offer: Suggestion) -> SuggestionResponse:
@@ -241,3 +315,277 @@ async def post_personal_record(
         target=body.target,
     )
     return PersonalRecordResponse.model_validate(row)
+
+
+def _plan(row: WorkoutPlan) -> WorkoutPlanResponse:
+    """The stored workout as the wire carries it."""
+    return WorkoutPlanResponse.model_validate(
+        {
+            "date": row.day_date,
+            "status": row.status,
+            "source": row.source,
+            "title": row.title,
+            "minutes": row.minutes,
+            "why": row.why,
+            "rir": row.rir,
+            "volume_factor": row.volume_factor,
+            "exercises": row.exercises,
+            "excluded": row.excluded,
+            "gates": row.gates,
+            "updated_at": row.updated_at,
+        }
+    )
+
+
+async def _require_rule(db: AsyncSession, on: date) -> None:
+    """404 for a date no canon covers: its `day` row cannot be created."""
+    try:
+        await day_crud.rule_for_date(db, on)
+    except NoRuleForDate as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"На {on.isoformat()} нет правила дня.",
+        ) from error
+
+
+async def _held_or_404(db: AsyncSession, on: date) -> WorkoutPlan:
+    """The workout of `on`, held for a write."""
+    row = await workout_crud.hold_plan(db, on)
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Плана тренировки на {on.isoformat()} нет.",
+        )
+    return row
+
+
+def _refuse_if_taken(row: WorkoutPlan | None) -> None:
+    """409 for a plan the person already accepted or finished."""
+    if row is not None and row.status in (WORKOUT_ACCEPTED, WORKOUT_DONE):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "План на этот день уже принят или выполнен: новое предложение "
+                "его не заменяет."
+            ),
+        )
+
+
+def _refuse_if_done(row: WorkoutPlan | None) -> None:
+    """409 for a write over a finished training: it would take the fact away."""
+    if row is not None and row.status == WORKOUT_DONE:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Тренировка этого дня уже отмечена сделанной. Чтобы изменить "
+                "план, сначала верни его в работу: статус accepted."
+            ),
+        )
+
+
+def _refuse_if_closed(
+    movements: Iterable[tuple[str, str]], complaints: Sequence[str]
+) -> None:
+    """422 for a plan with a movement an open complaint closed: `(name, pattern)`."""
+    closed = [
+        reason
+        for name, pattern in movements
+        if (reason := complaint_reason(name, pattern, complaints))
+    ]
+    if closed:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="; ".join(closed),
+        )
+
+
+@router.get("/training/plan/{on}", response_model=WorkoutPlanDayResponse)
+async def get_workout_plan(
+    on: date, db: AsyncSession = Depends(get_db)
+) -> WorkoutPlanDayResponse:
+    """
+    План тренировки на дату и движения, которые гейты на неё разрешают.
+
+    `plan: null` — плана нет. Ничего не пишет: ни дня, ни снимка состояния.
+    """
+    row = await workout_crud.get_plan(db, on)
+    offer = suggest(await training_crud.read_snapshot(db, on))
+    return WorkoutPlanDayResponse(
+        date=on,
+        plan=None if row is None else _plan(row),
+        allowed_exercises=[
+            AllowedExerciseResponse.model_validate(
+                {"name": one.name, "pattern": one.pattern}
+            )
+            for one in workout_crud.allowed_exercises(offer)
+        ],
+    )
+
+
+@router.post("/training/plan/{on}/propose", response_model=WorkoutPlanResponse)
+async def propose_workout_plan(
+    on: date,
+    body: WorkoutProposeIn,
+    db: AsyncSession = Depends(get_db),
+    llm: LLMClient | None = Depends(get_llm_client),
+) -> WorkoutPlanResponse:
+    """
+    Предложить тренировку моделью: по сну, пульсу покоя, прошлым тренировкам и
+    объёму недели.
+
+    Жалобу учитывает код: модель получает только разрешённые названия, и ответ
+    проверяется по ним же. Прежнее предложение заменяется, принятый план — нет.
+
+    - **404** — дата вне правил дня
+    - **409** — план уже принят или выполнен
+    - **502** — модель не ответила, ответ не разобран или разрешённых движений
+      в нём меньше двух; ничего не сохранено
+    - **503** — бэкенд модели не настроен
+    """
+    await _require_rule(db, on)
+    _refuse_if_taken(await workout_crud.get_plan(db, on))
+    if llm is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Предложение от ИИ выключено: нет бэкенда модели "
+                "(задай ANTHROPIC_API_KEY или поставь claude CLI)."
+            ),
+        )
+    snapshot = await training_crud.read_snapshot(db, on)
+    offer = suggest(snapshot)
+    facts = await workout_crud.gather_facts(
+        db, on, snapshot, offer, wish=body.wish, minutes=body.minutes
+    )
+    try:
+        content = await propose_workout(llm, facts)
+        held = await workout_crud.hold_plan(db, on)
+        _refuse_if_taken(held)
+        # Read again: a complaint may have opened while the model was thinking.
+        offer = suggest(await training_crud.read_snapshot(db, on))
+        content = still_allowed(content, workout_crud.allowed_exercises(offer))
+    except WorkoutPlanError as error:
+        # The error can quote the answer; the log line says only what happened.
+        logger.warning("workout plan answer rejected")
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Ответ модели не подошёл. Попробуй ещё раз.",
+        ) from error
+    except LLMError as error:
+        logger.warning("workout plan LLM backend failed")
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail="Модель не ответила."
+        ) from error
+
+    return _plan(
+        await workout_crud.save_plan(
+            db,
+            on,
+            held,
+            content,
+            offer,
+            status=WORKOUT_PROPOSED,
+            source=WORKOUT_SOURCE_AI,
+        )
+    )
+
+
+@router.put("/training/plan/{on}", response_model=WorkoutPlanResponse)
+async def put_workout_plan(
+    on: date, body: WorkoutPlanIn, db: AsyncSession = Depends(get_db)
+) -> WorkoutPlanResponse:
+    """
+    Записать план человека — свой или исправленное предложение. Он сразу принят.
+
+    Движение, закрытое жалобой, — 422 с причиной. Остальные гейты человека не
+    останавливают: 48 часов и потолок недели едут в `gates` как совет. Подходы,
+    уже отмеченные у того же движения, правку переживают. Паттерн движения,
+    которое есть в каталоге, берётся из каталога, а не из запроса.
+
+    Сделанную тренировку запись не заменяет — **409**: сначала `accepted`.
+    """
+    await _require_rule(db, on)
+    held = await workout_crud.hold_plan(db, on)
+    _refuse_if_done(held)
+    snapshot = await training_crud.read_snapshot(db, on)
+    _refuse_if_closed(
+        ((one.name, one.pattern) for one in body.exercises), snapshot.open_complaints
+    )
+    content = body.model_copy(
+        update={
+            "exercises": [
+                one.model_copy(update={"pattern": pattern_of(one.name, one.pattern)})
+                for one in body.exercises
+            ]
+        }
+    )
+    return _plan(
+        await workout_crud.save_plan(
+            db,
+            on,
+            held,
+            content,
+            suggest(snapshot),
+            status=WORKOUT_ACCEPTED,
+            source=body.source,
+        )
+    )
+
+
+@router.post("/training/plan/{on}/status", response_model=WorkoutPlanResponse)
+async def post_workout_status(
+    on: date, body: WorkoutStatusIn, db: AsyncSession = Depends(get_db)
+) -> WorkoutPlanResponse:
+    """
+    Принять план, отметить сделанным или пропустить.
+
+    `done` добавляет в тренировку дня выполненные подходы, паттерны и текст и
+    пересчитывает состояние; `skipped` ставит пропуск. Повтор того же статуса
+    день не трогает. Уход со статуса возвращает день таким, каким он был, — если
+    после плана его не правил человек.
+
+    Принять предложенный или пропущенный план с движением, закрытым жалобой, —
+    422 с причиной, как у `PUT`: жалоба могла открыться после предложения.
+    `done` и возврат из `done` жалоба не останавливает: это факт и его отмена.
+    """
+    row = await _held_or_404(db, on)
+    if body.status == WORKOUT_ACCEPTED and row.status in (
+        WORKOUT_PROPOSED,
+        WORKOUT_SKIPPED,
+    ):
+        complaints = await training_crud.list_complaints(db, open_only=True)
+        _refuse_if_closed(
+            ((one["name"], one["pattern"]) for one in row.exercises),
+            [one.area for one in complaints],
+        )
+    return _plan(await workout_crud.set_status(db, row, body.status))
+
+
+@router.put("/training/plan/{on}/progress", response_model=WorkoutPlanResponse)
+async def put_workout_progress(
+    on: date, body: WorkoutProgressIn, db: AsyncSession = Depends(get_db)
+) -> WorkoutPlanResponse:
+    """
+    Записать выполненные подходы: по числу на движение, в порядке плана.
+
+    422 — длина не совпала с числом движений или подходов больше, чем в плане.
+    """
+    row = await _held_or_404(db, on)
+    if len(body.done_sets) != len(row.exercises):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                f"В плане движений: {len(row.exercises)}, "
+                f"а чисел прислано: {len(body.done_sets)}."
+            ),
+        )
+    for count, exercise in zip(body.done_sets, row.exercises):
+        if not 0 <= count <= exercise["sets"]:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    f"{exercise['name']}: выполненных подходов может быть от 0 "
+                    f"до {exercise['sets']}."
+                ),
+            )
+    return _plan(await workout_crud.set_progress(db, row, body.done_sets))
