@@ -33,6 +33,8 @@ struct TodayView: View {
     @State private var detailsCategory: CategoryDTO?
     @State private var fieldCategory: CategoryDTO?
     @State private var whenCategory: CategoryDTO?
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.scenePhase) private var scenePhase
 
     init(viewModel: TodayViewModel, workout: WorkoutPlanViewModel, quickMarks: QuickMarksViewModel? = nil) {
         self.workout = workout
@@ -76,6 +78,10 @@ struct TodayView: View {
             _ = await (today, marks)
             await viewModel.loadTrendsIfMissing()
         }
+        .onChange(of: scenePhase) { old, new in
+            // The day and the workout are read by the root, which shares them with the summary.
+            if DayView.shouldReread(from: old, to: new) { Task { await quickMarks.appear() } }
+        }
         .sheet(item: $selectedCategory) { category in
             QuickEntrySheet(category: category, viewModel: viewModel)
         }
@@ -96,7 +102,8 @@ struct TodayView: View {
     private func reload() async {
         async let today: Void = viewModel.load()
         async let marks: Void = quickMarks.load()
-        _ = await (today, marks)
+        async let training: Void = workout.show(date: viewModel.todayString)
+        _ = await (today, marks, training)
     }
 
     @ViewBuilder
@@ -218,7 +225,7 @@ struct TodayView: View {
                 NavigationLink {
                     RelapseHistoryView(category: category, viewModel: .live(categoryId: category.id))
                 } label: {
-                    HStack(spacing: DS.Spacing.md) {
+                    DSAdaptiveRow(spacing: DS.Spacing.md) {
                         DSIconTile(icon: category.icon, name: category.name, colorHex: category.color)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(category.name)
@@ -230,23 +237,25 @@ struct TodayView: View {
                                     .foregroundStyle(DS.Palette.textSecondary)
                             }
                         }
-                        Spacer(minLength: DS.Spacing.sm)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         Text(streak.map { TodayView.formatDays($0.currentStreak) } ?? "—")
                             .font(.system(.title, design: .rounded).weight(.bold))
                             .monospacedDigit()
                             .foregroundStyle(DS.Palette.lime)
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
-                        Image(systemName: "chevron.right")
-                            .font(DS.Typography.caption)
-                            .foregroundStyle(DS.Palette.textDisabled)
+                        if !typeSize.isAccessibilitySize {
+                            Image(systemName: "chevron.right")
+                                .font(DS.Typography.caption)
+                                .foregroundStyle(DS.Palette.textDisabled)
+                        }
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(category.name): история срывов")
 
-                HStack(spacing: DS.Spacing.sm) {
+                DSAdaptiveRow(spacing: DS.Spacing.sm) {
                     Button {
                         Task { await viewModel.recordRelapse(categoryID: category.id) }
                     } label: {
@@ -361,14 +370,14 @@ struct TodayView: View {
     private func habitCard(_ category: CategoryDTO) -> some View {
         let isTicked = viewModel.isTicked(categoryID: category.id)
         return Card {
-            HStack(spacing: DS.Spacing.sm) {
+            DSAdaptiveRow(spacing: DS.Spacing.sm) {
                 HStack(spacing: DS.Spacing.md) {
                     DSIconTile(icon: category.icon, name: category.name, colorHex: category.color)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(category.name)
                             .font(DS.Typography.card)
                             .foregroundStyle(isTicked ? DS.Palette.textSecondary : DS.Palette.textPrimary)
-                            .lineLimit(2)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         // A ticked box says «сделано»; its raw «true» would only crowd the name.
                         Text(isTicked ? "сделано" : todaySummary(for: category))
                             .font(DS.Typography.caption)
@@ -386,8 +395,11 @@ struct TodayView: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { openDaySheet(for: category) }
                 .accessibilityIdentifier("today.card.\(category.id)")
-                ChartJumpButton(category: category, values: viewModel.trends[category.id] ?? [])
-                quickAddButton(category)
+                HStack(spacing: DS.Spacing.sm) {
+                    ChartJumpButton(category: category, values: viewModel.trends[category.id] ?? [])
+                    if typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                    quickAddButton(category)
+                }
             }
         }
         .contentShape(Rectangle())

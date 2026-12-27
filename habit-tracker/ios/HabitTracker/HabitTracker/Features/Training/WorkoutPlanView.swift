@@ -11,6 +11,12 @@ struct WorkoutPlanView: View {
     @State private var isAskingAgain = false
     @State private var draft: DraftSheet?
     @State private var isFinishing = false
+    /// Alive while the sheet is: the model keeps the day it holds.
+    @State private var hold = SheetHold()
+    /// A length button: five in a row at the usual text size, fewer when the text is large.
+    @ScaledMetric(relativeTo: .caption) private var lengthWidth: CGFloat = 60
+
+    private final class SheetHold {}
 
     private struct DraftSheet: Identifiable {
         let id = UUID()
@@ -56,12 +62,15 @@ struct WorkoutPlanView: View {
             }
         }
         .presentationDragIndicator(.visible)
+        .onAppear { model.openSheet = hold }
     }
 
     @ViewBuilder
     private var content: some View {
         if model.isProposing {
             proposing
+        } else if model.state == .idle || model.state == .loading {
+            NeonLoader(label: "Смотрю план").frame(maxWidth: .infinity, minHeight: 320)
         } else if case .failure(let message) = model.state {
             DSErrorState(message: message) { Task { await model.show(date: model.date) } }
                 .frame(minHeight: 320)
@@ -106,11 +115,14 @@ struct WorkoutPlanView: View {
                 .padding(DS.Spacing.lg)
                 .background(DS.Palette.card, in: RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous))
                 .accessibilityIdentifier("workout.wish")
+                .onChange(of: wish) { _, text in
+                    if text.count > WorkoutDraft.maxWishLength { wish = String(text.prefix(WorkoutDraft.maxWishLength)) }
+                }
             VStack(alignment: .leading, spacing: DS.Spacing.sm) {
                 Text("Сколько минут")
                     .font(DS.Typography.caption)
                     .foregroundStyle(DS.Palette.textSecondary)
-                HStack(spacing: DS.Spacing.sm) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: lengthWidth), spacing: DS.Spacing.sm)], spacing: DS.Spacing.sm) {
                     ForEach(Self.lengths, id: \.self) { length in
                         lengthButton("\(length)", value: length)
                     }
@@ -151,7 +163,7 @@ struct WorkoutPlanView: View {
                 .foregroundStyle(DS.Palette.textSecondary)
         } else {
             ForEach(Array(plan.exercises.enumerated()), id: \.offset) { index, exercise in
-                WorkoutExerciseCard(exercise: exercise, isActive: plan.status == .accepted, showsDone: plan.status != .proposed) { number in
+                WorkoutExerciseCard(exercise: exercise, isActive: plan.status == .accepted && !model.isSaving, showsDone: plan.status != .proposed) { number in
                     Task { await model.tapSet(exercise: index, number: number) }
                 }
             }
@@ -166,10 +178,9 @@ struct WorkoutPlanView: View {
                 .font(DS.Typography.h1)
                 .foregroundStyle(DS.Palette.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: DS.Spacing.sm) {
-                DSChip(title: "\(plan.minutes) мин", systemImage: "clock")
-                if let reserve = WorkoutFormat.reserve(plan.rir) { DSChip(title: reserve, systemImage: "gauge.with.needle", color: DS.Palette.sky) }
-                if plan.status == .done { DSChip(title: "сделано", systemImage: "checkmark") }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DS.Spacing.sm) { chips(plan) }
+                VStack(alignment: .leading, spacing: DS.Spacing.sm) { chips(plan) }
             }
             if !plan.why.isEmpty {
                 Text(plan.why)
@@ -187,6 +198,13 @@ struct WorkoutPlanView: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func chips(_ plan: WorkoutPlanDTO) -> some View {
+        DSChip(title: "\(plan.minutes) мин", systemImage: "clock")
+        if let reserve = WorkoutFormat.reserve(plan.rir) { DSChip(title: reserve, systemImage: "gauge.with.needle", color: DS.Palette.sky) }
+        if plan.status == .done { DSChip(title: "сделано", systemImage: "checkmark") }
     }
 
     /// What the rules held back, so a shorter list is not a mystery.
@@ -228,33 +246,36 @@ struct WorkoutPlanView: View {
                         .buttonStyle(LimeButtonStyle(prominent: false))
                         .accessibilityIdentifier("workout.again")
                 }
-                Button("Сегодня без тренировки") { Task { await model.skip() } }
-                    .font(DS.Typography.caption)
-                    .foregroundStyle(DS.Palette.textSecondary)
-                    .frame(minHeight: 44)
+                quietButton("Сегодня без тренировки") { await model.skip() }
             case .accepted:
                 Button("Закончил") {
                     if plan.doneSets < plan.totalSets { isFinishing = true } else { Task { await model.finish(markAll: false) } }
                 }
                 .buttonStyle(LimeButtonStyle())
                 .accessibilityIdentifier("workout.finish")
-                Button("Сегодня без тренировки") { Task { await model.skip() } }
-                    .font(DS.Typography.caption)
-                    .foregroundStyle(DS.Palette.textSecondary)
-                    .frame(minHeight: 44)
+                quietButton("Сегодня без тренировки") { await model.skip() }
             case .skipped:
                 Button("Всё-таки пойду") { Task { await model.accept() } }
                     .buttonStyle(LimeButtonStyle())
             case .done:
-                Button("Вернуть в работу") { Task { await model.accept() } }
-                    .font(DS.Typography.caption)
-                    .foregroundStyle(DS.Palette.textSecondary)
-                    .frame(minHeight: 44)
+                quietButton("Вернуть в работу") { await model.accept() }
                     .accessibilityIdentifier("workout.reopen")
             }
         }
         .disabled(model.isSaving)
         .padding(.top, DS.Spacing.sm)
+    }
+
+    /// A choice that is there but does not call: grey words, the whole width takes the tap.
+    private func quietButton(_ title: String, run: @escaping () async -> Void) -> some View {
+        Button { Task { await run() } } label: {
+            Text(title)
+                .font(DS.Typography.caption)
+                .foregroundStyle(DS.Palette.textSecondary)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

@@ -124,6 +124,10 @@ final class TodayViewModel: ObservableObject {
     private var markRereadQueue: Set<Int> = []
     private var isRereadingAfterMark = false
     private var trendTable: TrendTable?
+    /// The server `trendTable` came from: after the address changed its bars are somebody else's.
+    private var trendScope = ""
+    /// The table read on its way, so nobody asks for the same 30 days twice.
+    private var tableRead: Task<TableResponseDTO?, Never>?
 
     /// Primary init: the provider is re-evaluated on every load, so Settings
     /// changes (server address / API key) take effect without an app restart.
@@ -464,10 +468,7 @@ final class TodayViewModel: ObservableObject {
     private func readUsage(api: TodayScreenAPI, range: (from: String, to: String)) async -> [Int: CategoryUsage]? {
         let sentUnder = cache.scope
         let fetch = Task { () -> [Int: CategoryUsage]? in
-            guard let table = try? await api.fetchTable(dateFrom: range.from, dateTo: range.to) else { return nil }
-            trendTable = TrendTable(table)
-            rebuildTrends()
-            return TodayOrdering.usage(from: table)
+            await readTable(api: api, range: range).map { TodayOrdering.usage(from: $0) }
         }
         let limit = usageReadLimit
         // Not a task group: a group waits for its children, and the table read is not cancelled by the timer.
@@ -492,8 +493,28 @@ final class TodayViewModel: ObservableObject {
         }
     }
 
+    private func readTable(api: TodayScreenAPI, range: (from: String, to: String)) async -> TableResponseDTO? {
+        let scope = cache.scope
+        // The task draws the bars itself: whoever waits for it finds them on screen.
+        let read = Task { () -> TableResponseDTO? in
+            // A failure costs the order of the cards and their bars, not the screen.
+            guard let table = try? await api.fetchTable(dateFrom: range.from, dateTo: range.to) else { return nil }
+            trendTable = TrendTable(table)
+            trendScope = scope
+            rebuildTrends()
+            return table
+        }
+        tableRead = read
+        let table = await read.value
+        if tableRead == read { tableRead = nil }
+        return table
+    }
+
     private func rebuildTrends() {
-        guard let trendTable else { return }
+        guard let trendTable, trendScope == cache.scope else {
+            trends = [:]
+            return
+        }
         let today = todayString
         trends = Dictionary(uniqueKeysWithValues: categories.map {
             ($0.id, trendTable.values(of: $0, today: today, days: TodayOrdering.trendDays))
@@ -503,11 +524,12 @@ final class TodayViewModel: ObservableObject {
     /// A screen opened from a recent snapshot asks the server nothing, so its cards have no bars: they are
     /// read once behind it. A failure leaves the plain chart sign.
     func loadTrendsIfMissing() async {
-        guard trendTable == nil, state == .loaded, let api = apiProvider() else { return }
-        let range = usageWindow()
-        guard let table = try? await api.fetchTable(dateFrom: range.from, dateTo: range.to) else { return }
-        trendTable = TrendTable(table)
-        rebuildTrends()
+        if let tableRead {
+            _ = await tableRead.value
+            return
+        }
+        guard trendTable == nil || trendScope != cache.scope, state == .loaded, let api = apiProvider() else { return }
+        _ = await readTable(api: api, range: usageWindow())
     }
 
     /// How much of the day is recorded, from what is on screen.

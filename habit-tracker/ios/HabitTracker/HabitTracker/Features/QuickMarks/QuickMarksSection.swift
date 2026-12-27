@@ -11,7 +11,12 @@ struct QuickMarksSection: View {
     @ObservedObject var viewModel: QuickMarksViewModel
     let onOpen: (QuickMarkDTO) -> Void
 
-    private let columns = [GridItem(.adaptive(minimum: 160), spacing: DS.Spacing.md)]
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// Two buttons in a row; one when the text is large, or their names are cut.
+    private var columns: [GridItem] {
+        [typeSize.isAccessibilitySize ? GridItem(.flexible()) : GridItem(.adaptive(minimum: 160), spacing: DS.Spacing.md)]
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
@@ -61,6 +66,9 @@ private struct QuickMarkCard: View {
     let waitingCaption: String?
     let onOpen: () -> Void
     let onTap: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var isLarge: Bool { typeSize.isAccessibilitySize }
 
     private var foreground: Color {
         mark.done ? DS.Palette.lime : DS.Palette.textPrimary
@@ -82,7 +90,7 @@ private struct QuickMarkCard: View {
                         }
                         Text(mark.label)
                             .font(DS.Typography.card)
-                            .lineLimit(2)
+                            .lineLimit(isLarge ? nil : 2)
                             .minimumScaleFactor(0.85)
                     }
                     if !mark.caption.isEmpty {

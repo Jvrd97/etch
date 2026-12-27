@@ -7,13 +7,19 @@ struct WorkoutPlanCard: View {
     /// The day the card stands on; a change of it reads another workout.
     let day: String
     @State private var isOpen = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private static let barHeight: CGFloat = 6
 
     var body: some View {
         content
-            .task(id: day) { await model.show(date: day) }
-            .sheet(isPresented: $isOpen) { WorkoutPlanView(model: model) }
+            .task(id: day) { await model.follow(day: day) }
+            .sheet(isPresented: $isOpen) {
+                model.openSheet = nil
+                Task { await model.follow(day: day) }
+            } content: {
+                WorkoutPlanView(model: model)
+            }
     }
 
     @ViewBuilder
@@ -32,10 +38,11 @@ struct WorkoutPlanCard: View {
     }
 
     private func card(line: String, isBusy: Bool) -> some View {
-        Button { isOpen = true } label: {
+        let isLarge = typeSize.isAccessibilitySize
+        return Button { isOpen = true } label: {
             Card {
                 VStack(alignment: .leading, spacing: DS.Spacing.md) {
-                    HStack(spacing: DS.Spacing.md) {
+                    DSAdaptiveRow(spacing: DS.Spacing.md) {
                         Image(systemName: model.plan?.status == .done ? "checkmark" : "dumbbell.fill")
                             .font(DS.Typography.card)
                             .foregroundStyle(DS.Palette.lime)
@@ -45,19 +52,19 @@ struct WorkoutPlanCard: View {
                             Text(model.plan?.status == .skipped ? "Тренировка" : model.plan?.title ?? "Тренировка")
                                 .font(DS.Typography.card)
                                 .foregroundStyle(DS.Palette.textPrimary)
-                                .lineLimit(2)
+                                .lineLimit(isLarge ? nil : 2)
                             Text(line)
                                 .font(DS.Typography.caption)
                                 .monospacedDigit()
                                 .foregroundStyle(DS.Palette.textSecondary)
-                                .lineLimit(2)
+                                .lineLimit(isLarge ? nil : 2)
                         }
-                        Spacer(minLength: 0)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         if isBusy {
                             ProgressView().tint(DS.Palette.lime)
                         } else if let action {
                             DSChip(title: action)
-                        } else {
+                        } else if !isLarge {
                             Image(systemName: "chevron.right")
                                 .font(DS.Typography.caption)
                                 .foregroundStyle(DS.Palette.textDisabled)

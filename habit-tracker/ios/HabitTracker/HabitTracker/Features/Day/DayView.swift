@@ -61,7 +61,9 @@ struct DayView: View {
         .onAppear { viewModel.showCached() }
         .task { await viewModel.appear() }
         .onChange(of: scenePhase) { old, new in
-            if Self.shouldReread(from: old, to: new) { Task { await viewModel.rereadInPlace() } }
+            guard Self.shouldReread(from: old, to: new) else { return }
+            Task { await viewModel.rereadInPlace() }
+            if let day = viewModel.detail?.day.date { Task { await workout.follow(day: day) } }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
             Task { await viewModel.rereadInPlace() }

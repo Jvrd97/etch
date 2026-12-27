@@ -14,7 +14,7 @@ struct ChartsView: View {
             .navigationTitle("Графики")
             .navigationBarTitleDisplayMode(.inline)
             .dsScreenBackground()
-            .task { await viewModel.load() }
+            .task { await viewModel.appear() }
     }
 
     @ViewBuilder

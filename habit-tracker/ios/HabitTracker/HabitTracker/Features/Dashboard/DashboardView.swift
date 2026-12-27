@@ -13,6 +13,7 @@ struct DashboardView: View {
 
     /// The insight card leads to the reports under More.
     private let onNavigate: (AppDestination) -> Void
+    @Environment(\.scenePhase) private var scenePhase
 
     init(viewModel: DashboardViewModel, today: TodayViewModel, workout: WorkoutPlanViewModel, onNavigate: @escaping (AppDestination) -> Void) {
         _viewModel = StateObject(wrappedValue: viewModel)
@@ -35,7 +36,8 @@ struct DashboardView: View {
         .refreshable {
             async let period: Void = viewModel.refresh()
             async let day: Void = today.load()
-            _ = await (period, day)
+            async let training: Void = workout.show(date: today.todayString)
+            _ = await (period, day, training)
         }
         .navigationTitle(AppTab.summary.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -48,6 +50,9 @@ struct DashboardView: View {
             async let period: Void = viewModel.appear()
             async let day: Void = today.appear()
             _ = await (period, day)
+        }
+        .onChange(of: scenePhase) { old, new in
+            if DayView.shouldReread(from: old, to: new) { Task { await viewModel.appear() } }
         }
     }
 

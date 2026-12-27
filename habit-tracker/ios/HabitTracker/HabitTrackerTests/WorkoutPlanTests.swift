@@ -1,4 +1,5 @@
 // [review:need-review] PHASE-03/328
+// summary: round 2 — slow answers (a stepped day, a read older than a write, a proposal of another day), a cut proposal, ticks sent before any other write, ticks of another list or of another day, one store of ticks for every screen, the day held by an open sheet, what is not read again
 // summary: tests of the workout of the day — wire format of the five calls, the model (load, old server, proposal and its failure, sets sent as a whole list and kept while offline, finish only after the sets arrived, a stepped day), the draft and its checks, the words of the card
 import XCTest
 @testable import HabitTracker
@@ -12,20 +13,37 @@ private final class FakeWorkoutAPI: WorkoutPlanAPI {
     private(set) var asks: [WorkoutProposeDTO] = []
     private(set) var statuses: [WorkoutStatus] = []
     private(set) var progress: [[Int]] = []
+    private(set) var progressDates: [String] = []
     private(set) var writes: [WorkoutPlanWriteDTO] = []
     private(set) var log: [String] = []
+    /// Answers of single dates; a date not named here gets `day`.
+    var days: [String: WorkoutPlanDayDTO] = [:]
+    /// Run once inside the next read or ask, after its answer is fixed and before it returns: a slow server.
+    var duringFetch: (@MainActor () async -> Void)?
+    var duringPropose: (@MainActor () async -> Void)?
 
     func fetchWorkoutPlan(date: String) async throws -> WorkoutPlanDayDTO {
         log.append("get \(date)")
-        return try day.get()
+        let result = days[date].map { .success($0) } ?? day
+        if let hook = duringFetch {
+            duringFetch = nil
+            await hook()
+        }
+        return try result.get()
     }
 
     func proposeWorkout(date: String, _ ask: WorkoutProposeDTO) async throws -> WorkoutPlanDTO {
         asks.append(ask)
-        return try answer.get()
+        let result = answer
+        if let hook = duringPropose {
+            duringPropose = nil
+            await hook()
+        }
+        return try result.get()
     }
 
     func saveWorkoutPlan(date: String, _ plan: WorkoutPlanWriteDTO) async throws -> WorkoutPlanDTO {
+        log.append("save")
         writes.append(plan)
         return try answer.get()
     }
@@ -40,6 +58,7 @@ private final class FakeWorkoutAPI: WorkoutPlanAPI {
 
     func putWorkoutProgress(date: String, doneSets: [Int]) async throws -> WorkoutPlanDTO {
         log.append("progress \(doneSets)")
+        progressDates.append(date)
         progress.append(doneSets)
         beforeProgressAnswer?()
         await Task.yield()
@@ -65,11 +84,15 @@ private func makePlan(_ status: WorkoutStatus, done: [Int] = [0, 0], date: Strin
 @MainActor
 final class WorkoutPlanViewModelTests: XCTestCase {
     private let day = "2026-12-27"
+    private let nextDay = "2026-12-28"
+    private let offline = APIClientError.transport(code: -1009)
 
-    private func makeModel(_ api: FakeWorkoutAPI, plan: WorkoutPlanDTO?) async -> WorkoutPlanViewModel {
+    private func makeModel(
+        _ api: FakeWorkoutAPI, plan: WorkoutPlanDTO?, ticks: WorkoutTicks? = nil
+    ) async -> WorkoutPlanViewModel {
         api.day = .success(WorkoutPlanDayDTO(date: day, plan: plan, allowedExercises: []))
         if let plan { api.answer = .success(plan) }
-        let model = WorkoutPlanViewModel(apiProvider: { api })
+        let model = WorkoutPlanViewModel(apiProvider: { api }, ticks: ticks ?? WorkoutTicks())
         await model.show(date: day)
         return model
     }
@@ -77,7 +100,7 @@ final class WorkoutPlanViewModelTests: XCTestCase {
     func testAnOlderServerHidesTheFeature() async {
         let api = FakeWorkoutAPI()
         api.day = .failure(APIClientError.unexpectedStatus(404))
-        let model = WorkoutPlanViewModel(apiProvider: { api })
+        let model = WorkoutPlanViewModel(apiProvider: { api }, ticks: WorkoutTicks())
         await model.show(date: day)
         XCTAssertEqual(model.state, .unsupported)
     }
@@ -89,7 +112,11 @@ final class WorkoutPlanViewModelTests: XCTestCase {
         await model.show(date: day)
         XCTAssertEqual(model.state, .loaded)
         XCTAssertEqual(model.plan?.title, "Спина и корпус")
-        XCTAssertNotNil(model.message)
+        XCTAssertEqual(model.message, APIClientError.timeout.userMessage)
+
+        api.day = .success(WorkoutPlanDayDTO(date: day, plan: makePlan(.accepted), allowedExercises: []))
+        await model.show(date: day)
+        XCTAssertNil(model.message, "a read that works takes back the line of the one that failed")
     }
 
     func testProposalSendsTrimmedWishAndOmitsAnEmptyOne() async {
@@ -216,9 +243,231 @@ final class WorkoutPlanViewModelTests: XCTestCase {
         XCTAssertNotNil(model.message)
         XCTAssertFalse(model.isSaving)
     }
+
+    // MARK: Slow answers
+
+    func testTheAnswerOfADayLeftBehindDoesNotReplaceTheOneOnScreen() async {
+        let api = FakeWorkoutAPI()
+        let model = await makeModel(api, plan: nil)
+        api.days = [
+            day: WorkoutPlanDayDTO(date: day, plan: makePlan(.accepted), allowedExercises: [WorkoutMovementDTO(name: "Бег", pattern: .run)]),
+            nextDay: WorkoutPlanDayDTO(date: nextDay, plan: nil, allowedExercises: []),
+        ]
+        api.duringFetch = { [nextDay] in await model.show(date: nextDay) }
+        await model.show(date: day)
+        XCTAssertEqual(model.date, nextDay)
+        XCTAssertNil(model.plan)
+        XCTAssertEqual(model.allowed, [])
+        XCTAssertEqual(model.state, .loaded)
+    }
+
+    func testThePlanOfTheOldDayLeavesTheScreenBeforeTheNewAnswer() async {
+        let api = FakeWorkoutAPI()
+        let model = await makeModel(api, plan: makePlan(.accepted))
+        var seen: (WorkoutPlanDTO?, WorkoutPlanViewModel.LoadState)?
+        api.duringFetch = { seen = (model.plan, model.state) }
+        await model.show(date: nextDay)
+        XCTAssertNil(seen?.0)
+        XCTAssertEqual(seen?.1, .loading)
+    }
+
+    func testAReadOlderThanAWriteDoesNotUndoIt() async {
+        let api = FakeWorkoutAPI()
+        let model = await makeModel(api, plan: makePlan(.proposed))
+        api.duringFetch = { await model.accept() }
+        await model.show(date: day)
+        XCTAssertEqual(model.plan?.status, .accepted)
+    }
+
+    func testAProposalOfAnotherDayIsNotShownAndASecondAskIsNotMade() async {
+        let api = FakeWorkoutAPI()
+        let model = await makeModel(api, plan: nil)
+        api.answer = .success(makePlan(.proposed))
+        api.duringPropose = { [day, nextDay] in
+            await model.show(date: nextDay)
+            XCTAssertFalse(model.isProposing)
+            await model.show(date: day)
+            XCTAssertTrue(model.isProposing, "the ask of this day is still on its way")
+            await model.propose(wish: "ещё раз", minutes: nil)
+            await model.show(date: nextDay)
+        }
+        await model.propose(wish: "", minutes: nil)
+        XCTAssertEqual(api.asks.count, 1)
+        XCTAssertNil(model.plan)
+        await model.show(date: day)
+        XCTAssertFalse(model.isProposing)
+    }
+
+    // MARK: A cut link
+
+    func testAProposalFinishedWithoutUsIsReadAndNoErrorIsShown() async {
+        let api = FakeWorkoutAPI()
+        let model = await makeModel(api, plan: nil)
+        api.answer = .failure(APIClientError.transport(code: -1005))
+        api.day = .success(WorkoutPlanDayDTO(date: day, plan: makePlan(.proposed), allowedExercises: []))
+        await model.propose(wish: "", minutes: nil)
+        XCTAssertEqual(model.plan?.status, .proposed)
+        XCTAssertNil(model.message)
+        XCTAssertFalse(model.isProposing)
+    }
+
+    func testAProposalNotReadyAfterTheCutSaysSoUntilThePlanComes() async {
+        let api = FakeWorkoutAPI()
+        let model = await makeModel(api, plan: nil)
+        api.answer = .failure(APIClientError.timeout)
+        await model.propose(wish: "", minutes: nil)
+        XCTAssertEqual(model.message, WorkoutFormat.proposalCutMessage)
+
+        api.day = .success(WorkoutPlanDayDTO(date: day, plan: makePlan(.proposed), allowedExercises: []))
+        await model.show(date: day)
+        XCTAssertEqual(model.plan?.status, .proposed)
+        XCTAssertNil(model.message)
+    }
+
+    // MARK: Ticks that wait
+
+    func testWaitingTicksGoOutBeforeAnEditOrASkip() async {
+        let api = FakeWorkoutAPI()
+        let model = await makeModel(api, plan: makePlan(.accepted))
+        api.progressError = offline
+        await model.tapSet(exercise: 0, number: 3)
+
+        let isSavedOffline = await model.save(WorkoutDraft(plan: makePlan(.accepted)))
+        XCTAssertFalse(isSavedOffline)
+        await model.skip()
+        XCTAssertEqual(api.writes, [])
+        XCTAssertEqual(api.statuses, [])
+        XCTAssertEqual(model.message, WorkoutFormat.progressWaitsMessage)
+        XCTAssertEqual(model.plan?.exercises[0].doneSets, 3)
+
+        api.progressError = nil
+        let isSaved = await model.save(WorkoutDraft(plan: makePlan(.accepted)))
+        XCTAssertTrue(isSaved)
+        XCTAssertEqual(api.log.suffix(2), ["progress [3, 0]", "save"])
+    }
+
+    func testTicksDoNotMoveToAnotherMovement() async {
+        let api = FakeWorkoutAPI()
+        let model = await makeModel(api, plan: makePlan(.accepted))
+        api.progressError = offline
+        await model.tapSet(exercise: 0, number: 4)
+
+        var replaced = makePlan(.accepted)
+        replaced.exercises[0].name = "Приседания"
+        api.progressError = nil
+        api.day = .success(WorkoutPlanDayDTO(date: day, plan: replaced, allowedExercises: []))
+        let sentBefore = api.progress.count
+        await model.show(date: day)
+        XCTAssertEqual(model.plan, replaced)
+        XCTAssertFalse(model.hasUnsentSets)
+        XCTAssertEqual(api.progress.count, sentBefore)
+    }
+
+    func testRefusedTicksAreDroppedAndThePlanIsReadAgain() async {
+        let api = FakeWorkoutAPI()
+        let model = await makeModel(api, plan: makePlan(.accepted))
+        api.progressError = APIClientError.unexpectedStatus(422)
+        api.day = .success(WorkoutPlanDayDTO(date: day, plan: makePlan(.accepted, done: [1, 1]), allowedExercises: []))
+        await model.tapSet(exercise: 0, number: 4)
+        XCTAssertFalse(model.hasUnsentSets)
+        XCTAssertEqual(model.plan?.exercises.map(\.doneSets), [1, 1])
+        XCTAssertEqual(model.message, WorkoutFormat.progressRefusedMessage)
+    }
+
+    func testTicksOfYesterdayGoOutWhileTodayIsOnScreen() async {
+        let api = FakeWorkoutAPI()
+        let model = await makeModel(api, plan: makePlan(.accepted))
+        api.progressError = offline
+        await model.tapSet(exercise: 0, number: 2)
+        api.progressError = nil
+        api.days = [nextDay: WorkoutPlanDayDTO(date: nextDay, plan: nil, allowedExercises: [])]
+        await model.show(date: nextDay)
+        XCTAssertEqual(api.progressDates.last, day)
+        XCTAssertEqual(api.progress.last, [2, 0])
+        XCTAssertNil(model.plan, "yesterday's answer does not land on today")
+        XCTAssertNil(model.message)
+    }
+
+    func testTicksOfYesterdayAreDroppedWhenItsPlanWasReplaced() async {
+        let api = FakeWorkoutAPI()
+        let ticks = WorkoutTicks()
+        let model = await makeModel(api, plan: makePlan(.accepted), ticks: ticks)
+        api.progressError = offline
+        await model.tapSet(exercise: 0, number: 2)
+        api.progressError = nil
+        let sentBefore = api.progress.count
+        api.days = [
+            day: WorkoutPlanDayDTO(date: day, plan: makePlan(.done), allowedExercises: []),
+            nextDay: WorkoutPlanDayDTO(date: nextDay, plan: nil, allowedExercises: []),
+        ]
+        await model.show(date: nextDay)
+        XCTAssertEqual(api.progress.count, sentBefore)
+        XCTAssertTrue(ticks.waiting.isEmpty)
+    }
+
+    func testTicksOutliveTheScreenThatMadeThem() async {
+        let api = FakeWorkoutAPI()
+        let ticks = WorkoutTicks()
+        let first = await makeModel(api, plan: makePlan(.accepted), ticks: ticks)
+        api.progressError = offline
+        await first.tapSet(exercise: 0, number: 2)
+        // The lock took the screens away; the new ones start from the server.
+        api.progressError = nil
+        let second = await makeModel(api, plan: makePlan(.accepted), ticks: ticks)
+        XCTAssertEqual(second.plan?.exercises[0].doneSets, 2)
+        XCTAssertEqual(api.progress.last, [2, 0])
+        XCTAssertTrue(ticks.waiting.isEmpty)
+    }
+
+    // MARK: The card
+
+    func testAnOpenSheetKeepsItsDayPastMidnight() async {
+        let api = FakeWorkoutAPI()
+        let model = await makeModel(api, plan: makePlan(.accepted))
+        var sheet: NSObject? = NSObject()
+        model.openSheet = sheet
+        await model.follow(day: nextDay)
+        XCTAssertEqual(model.date, day)
+        XCTAssertEqual(model.plan?.status, .accepted)
+
+        // Torn down without closing, as the lock does: nothing holds the day any more.
+        sheet = nil
+        XCTAssertNil(sheet)
+        await model.follow(day: nextDay)
+        XCTAssertEqual(model.date, nextDay)
+    }
+
+    func testComingBackAMomentLaterAsksNothingUntilSomethingIsWritten() async {
+        let api = FakeWorkoutAPI()
+        let model = await makeModel(api, plan: makePlan(.accepted))
+        await model.follow(day: day)
+        XCTAssertEqual(api.log, ["get \(day)"])
+        ServerWrites.note()
+        await model.follow(day: day)
+        XCTAssertEqual(api.log.count, 2)
+    }
 }
 
 final class WorkoutDraftTests: XCTestCase {
+    func testOpeningTheEditorDoesNotRoundAWeight() {
+        var plan = makePlan(.accepted)
+        plan.exercises[0].weightKg = 41.25
+        let draft = WorkoutDraft(plan: plan)
+        XCTAssertEqual(draft.lines[0].weight, "41,25")
+        XCTAssertEqual(draft.payload.exercises[0].weightKg, 41.25)
+        XCTAssertEqual(WorkoutFormat.line(sets: 3, reps: "8", weightKg: 41.25), "3 × 8 · 41,25 кг")
+        XCTAssertEqual(WorkoutFormat.weight(1000), "1000")
+    }
+
+    func testTheLimitsOfTheServerAreNamedBeforeTheSave() {
+        var draft = WorkoutDraft(plan: makePlan(.accepted))
+        draft.lines[0].weight = "1001"
+        XCTAssertEqual(draft.problem, "Подтягивания: вес не больше 1000 кг")
+        draft.lines[0].weight = "1000"
+        XCTAssertNil(draft.problem)
+        draft.lines[1].reps = String(repeating: "8", count: 41)
+        XCTAssertEqual(draft.problem, "Планка: повторы короче, до 40 знаков")
+    }
     func testDraftKeepsThePlanAndReadsAWeightWithAComma() {
         var draft = WorkoutDraft(plan: makePlan(.proposed))
         draft.lines[0].weight = "7,5"

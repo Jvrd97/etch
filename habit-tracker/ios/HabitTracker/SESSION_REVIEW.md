@@ -940,3 +940,16 @@ Avoid-стрик карточка «N дней чистый» на экране 
 `API/DTOs+Training.swift`, `API/APIClient+Training.swift` (new: пять ручек `/training/plan/{date}`), `Features/Training/*` (new): `WorkoutPlanViewModel` (план только в памяти; подходы видны сразу и уходят целым списком, неотправленные ждут следующей отправки; «Закончил» ждёт, пока подходы дойдут; сервер без ручки прячет карточку), `WorkoutFormat` (слова, черновик и его проверки), `WorkoutPlanCard`, `WorkoutPlanView`, `WorkoutEditorView`. Карточка стоит на «Сегодня», «Дне» (по дате дня) и сводке.
 
 Тесты: `WorkoutPlanTests.swift` (new). Весь набор: 1309, 0 падений (iPhone 17, iOS 27.2). Путь «предложение → беру → подходы → закончил» пройден в симуляторе на пробном сервере; настоящая модель не вызывалась.
+
+## 2026-12-27 — PHASE-03/327, PHASE-03/328: круг 2 после ревью
+
+Файлов: 18.
+
+- `HabitTracker/Cache/ReadStamp.swift` (new) — экран с ответом только в памяти не спрашивает сервер снова в течение 30 секунд.
+- `HabitTracker/Features/Training/WorkoutTicks.swift` (new) — неотправленные отметки подходов: одни на процесс, помнят движения, на которых сделаны.
+- `HabitTracker/Features/Training/WorkoutPlanViewModel.swift` (mod) — отметки уходят раньше любой другой записи; обрыв связи во время подбора перечитывает план; день не меняется под открытым листом.
+- `HabitTracker/Features/Training/{WorkoutFormat,WorkoutPlanCard,WorkoutPlanView}.swift` (mod) — точный вес, пределы сервера, крупный шрифт, зона нажатия 44 pt.
+- `HabitTracker/Features/Today/{TodayView,TodayViewModel,TodayNumberCard}.swift`, `Features/QuickMarks/QuickMarksSection.swift`, `DesignSystem/DesignSystem.swift` (mod) — одна таблица вместо двух, столбики чужого сервера не видны, карточки столбцом на крупном шрифте.
+- `HabitTracker/App/RootView.swift`, `Features/Dashboard/DashboardView.swift`, `Features/Day/DayView.swift` (mod) — утром экраны перечитывают новый день.
+- `HabitTracker/Features/Charts/{ChartsView,ChartsViewModel}.swift` (mod) — возврат из графика ничего не читает.
+- `HabitTrackerTests/{WorkoutPlanTests,EtchRefreshTests}.swift` (mod) — медленные ответы, обрыв, чужой список, столбики «Сегодня».

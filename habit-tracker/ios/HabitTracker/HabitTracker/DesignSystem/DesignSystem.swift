@@ -333,10 +333,12 @@ struct DSEmptyState: View {
             Text(title)
                 .font(DS.Typography.section)
                 .foregroundStyle(DS.Palette.textPrimary)
+                .multilineTextAlignment(.center)
             Text(message)
                 .font(DS.Typography.body)
                 .foregroundStyle(DS.Palette.textSecondary)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
             if let action {
                 Button(action.label, action: action.run)
                     .buttonStyle(LimeButtonStyle())
@@ -346,6 +348,22 @@ struct DSEmptyState: View {
         }
         .padding(DS.Spacing.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// MARK: - Adaptive row
+
+/// A row that becomes a column when the text is large: beside each other nothing would be readable.
+struct DSAdaptiveRow<Content: View>: View {
+    var spacing: CGFloat = DS.Spacing.sm
+    @ViewBuilder let content: Content
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: spacing))
+            : AnyLayout(HStackLayout(spacing: spacing))
+        layout { content }
     }
 }
 

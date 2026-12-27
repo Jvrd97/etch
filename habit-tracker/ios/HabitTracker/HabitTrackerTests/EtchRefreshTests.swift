@@ -1,5 +1,5 @@
 // [review:need-review] PHASE-03/327
-// summary: tests of the refresh — the progress of the day, the words of the date, one number per day out of the table, bars, the charts overview (one read for every period), the bars of Today cards, and the groups of More
+// summary: tests of the refresh — the progress of the day, the words of the date, one number per day out of the table, bars, the charts overview (one read for every period, none on the way back from a chart), the bars of Today cards, and the groups of More
 import XCTest
 @testable import HabitTracker
 
@@ -158,6 +158,21 @@ final class ChartsViewModelTests: XCTestCase {
         XCTAssertEqual(model.rows.count, 2)
     }
 
+    func testComingBackFromAChartReadsNothingUntilSomethingIsWritten() async {
+        let api = StubAPI()
+        var today = "2026-12-27"
+        let model = ChartsViewModel(apiProvider: { api }, today: { today })
+        await model.appear()
+        await model.appear()
+        XCTAssertEqual(api.tableReads.count, 1)
+        ServerWrites.note()
+        await model.appear()
+        XCTAssertEqual(api.tableReads.count, 2)
+        today = "2026-12-28"
+        await model.appear()
+        XCTAssertEqual(api.tableReads.count, 3)
+    }
+
     func testWithoutAServerTheScreenSaysWhereToSetIt() async {
         let model = ChartsViewModel(apiProvider: { nil }, today: { "2026-12-27" })
         await model.load()
@@ -170,5 +185,54 @@ final class MoreGroupTests: XCTestCase {
         let listed = MoreGroup.allCases.flatMap(\.screens)
         XCTAssertEqual(listed.count, MoreDestination.allCases.count)
         XCTAssertEqual(Set(listed), Set(MoreDestination.allCases))
+    }
+}
+
+@MainActor
+final class TodayBarsTests: XCTestCase {
+    private let water = category(1, "Вода", fields: [field(1, .number)])
+    /// 2026-12-27 12:00 UTC.
+    private let noon = Date(timeIntervalSince1970: 1_798_372_800)
+
+    private func makeScreen(_ api: MockTodayAPI, store: CacheStore = InMemoryCacheStore()) -> TodayViewModel {
+        api.categoriesResult = .success([water])
+        api.tableResult = .success(TableResponseDTO(categories: [], days: [day("2026-12-27", [cell(1, 1, "2")])]))
+        return TodayViewModel(
+            apiProvider: { api }, cacheStore: store, timeZone: TimeZone(identifier: "UTC")!, now: { [noon] in noon },
+            usageReadLimit: .milliseconds(20)
+        )
+    }
+
+    func testBarsComeWithTheLoadAndTodayStandsLast() async {
+        let api = MockTodayAPI()
+        let screen = makeScreen(api)
+        await screen.load()
+        XCTAssertEqual(screen.trends[1]?.count, TodayOrdering.trendDays)
+        XCTAssertEqual(screen.trends[1]?.last, 2)
+        await screen.loadTrendsIfMissing()
+        XCTAssertEqual(api.tableRanges.count, 1)
+    }
+
+    func testASlowTableIsWaitedForAndNotAskedTwice() async {
+        let api = MockTodayAPI()
+        let screen = makeScreen(api)
+        api.duringFetchTable = { try? await Task.sleep(for: .milliseconds(200)) }
+        await screen.load()
+        XCTAssertTrue(screen.trends.isEmpty, "the load does not wait for a slow table")
+        await screen.loadTrendsIfMissing()
+        XCTAssertEqual(api.tableRanges.count, 1)
+        XCTAssertEqual(screen.trends[1]?.last, 2)
+    }
+
+    func testBarsOfAnotherServerAreNotShown() async {
+        var server = "a"
+        let api = MockTodayAPI()
+        let screen = makeScreen(api, store: ServerScopedCacheStore(base: InMemoryCacheStore(), server: { server }))
+        await screen.load()
+        XCTAssertFalse(screen.trends.isEmpty)
+        server = "b"
+        api.tableResult = .failure(APIClientError.timeout)
+        await screen.load()
+        XCTAssertTrue(screen.trends.isEmpty)
     }
 }

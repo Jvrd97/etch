@@ -44,6 +44,7 @@ final class ChartsViewModel: ObservableObject {
     private var categories: [CategoryDTO] = []
     private var table: TrendTable?
     private var loadedDay = ""
+    private var stamp: ReadStamp?
 
     init(apiProvider: @escaping () -> ChartsAPI?, today: @escaping () -> String) {
         self.apiProvider = apiProvider
@@ -54,6 +55,12 @@ final class ChartsViewModel: ObservableObject {
         ChartsViewModel(apiProvider: { APIClient.live() }, today: { DeviceDay.today() })
     }
 
+    /// The screen came on, or a category's chart was closed: what was read a moment ago is not read again.
+    func appear() async {
+        if state == .loaded, loadedDay == today(), stamp?.isRecent() == true { return }
+        await load()
+    }
+
     /// Pull to refresh and the first read. Rows on screen stay when a later read fails.
     func load() async {
         guard let api = apiProvider() else {
@@ -61,6 +68,7 @@ final class ChartsViewModel: ObservableObject {
             return
         }
         let day = today()
+        let sent = ReadStamp()
         do {
             async let categoriesTask = api.fetchCategories()
             async let tableTask = api.fetchTable(
@@ -70,6 +78,7 @@ final class ChartsViewModel: ObservableObject {
             categories = fetched.filter(\.isActive)
             table = TrendTable(answer)
             loadedDay = day
+            stamp = sent
             rebuild()
             state = .loaded
         } catch let error as APIClientError {

@@ -19,6 +19,7 @@ struct TodayNumberCard: View {
 
     @State private var draft = ""
     @FocusState private var focused: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private static let hitSize: CGFloat = 48
     private static let plusIconSize: CGFloat = 32
@@ -35,7 +36,7 @@ struct TodayNumberCard: View {
     var body: some View {
         Card {
             VStack(alignment: .leading, spacing: DS.Spacing.md) {
-                HStack(spacing: DS.Spacing.sm) {
+                DSAdaptiveRow {
                     header
                     ChartJumpButton(category: category, values: trend)
                 }
@@ -53,7 +54,7 @@ struct TodayNumberCard: View {
                     Text(category.name)
                         .font(DS.Typography.card)
                         .foregroundStyle(DS.Palette.textPrimary)
-                        .lineLimit(2)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     Text(summary)
                         .font(DS.Typography.caption)
                         .monospacedDigit()

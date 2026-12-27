@@ -1,5 +1,5 @@
 // [review:need-review] PHASE-03/328
-// summary: the workout of one date — read, proposal by the AI (long timeout, the earlier plan stays on a failure), accept, skip, own version, sets ticked on screen at once and sent as a whole list (a lost send waits in memory and goes with the next one), finish; an old server without the endpoint hides the feature
+// summary: the workout of one date — read, proposal by the AI (long timeout, the earlier plan stays on a failure, a cut link reads what the server made meanwhile), accept, skip, own version, sets ticked on screen at once and sent as a whole list (a lost send waits in `WorkoutTicks` and goes with the next one, before any other write), finish; the day does not change under an open sheet; an old server without the endpoint hides the feature
 import Foundation
 
 @MainActor
@@ -15,24 +15,38 @@ final class WorkoutPlanViewModel: ObservableObject {
 
     static let proposeTimeout: TimeInterval = 180
 
+    /// The workout of the phone's day. It lives as long as the app: the Face ID lock takes the screens away,
+    /// and a proposal on its way must not go with them.
+    static let today = live()
+
     @Published private(set) var state: LoadState = .idle
     @Published private(set) var date = ""
     @Published private(set) var plan: WorkoutPlanDTO?
     @Published private(set) var allowed: [WorkoutMovementDTO] = []
-    @Published private(set) var isProposing = false
     @Published private(set) var isSaving = false
     @Published var message: String?
+    /// Dates the AI is working on: stepping to another day and back must not start a second ask.
+    @Published private var proposing: Set<String> = []
+
+    /// The open sheet of the workout. Weak, so a sheet that is torn down without closing lets the day go.
+    weak var openSheet: AnyObject?
 
     private let apiProvider: () -> WorkoutPlanAPI?
     private let proposeAPIProvider: () -> WorkoutPlanAPI?
-    /// Sets ticked and not on the server yet, by date: stepping to another day keeps them.
-    private var unsentSets: [String: [Int]] = [:]
-    private var sending: Task<Void, Never>?
+    private let ticks: WorkoutTicks
     private var generation = 0
+    private var stamp: ReadStamp?
+    /// The line a failed re-read wrote, so a read that works takes back that line and no other.
+    private var rereadFailure: String?
 
-    init(apiProvider: @escaping () -> WorkoutPlanAPI?, proposeAPIProvider: (() -> WorkoutPlanAPI?)? = nil) {
+    init(
+        apiProvider: @escaping () -> WorkoutPlanAPI?,
+        proposeAPIProvider: (() -> WorkoutPlanAPI?)? = nil,
+        ticks: WorkoutTicks? = nil
+    ) {
         self.apiProvider = apiProvider
         self.proposeAPIProvider = proposeAPIProvider ?? apiProvider
+        self.ticks = ticks ?? .shared
     }
 
     static func live() -> WorkoutPlanViewModel {
@@ -42,9 +56,18 @@ final class WorkoutPlanViewModel: ObservableObject {
         )
     }
 
-    var hasUnsentSets: Bool { unsentSets[date] != nil }
+    var isProposing: Bool { proposing.contains(date) }
+    var hasUnsentSets: Bool { ticks.waiting[date] != nil }
 
     // MARK: Reading
+
+    /// The card of `day` came on, or its day changed. An open sheet keeps its own day: past midnight the
+    /// workout must not vanish from under the hand.
+    func follow(day: String) async {
+        let wanted = openSheet == nil || date.isEmpty ? day : date
+        if wanted == date, stamp?.isRecent() == true, ticks.waiting.isEmpty { return }
+        await show(date: wanted)
+    }
 
     /// Shows the workout of `day`. The same day again is read in place, another one starts from the loader.
     func show(date day: String) async {
@@ -53,83 +76,120 @@ final class WorkoutPlanViewModel: ObservableObject {
             plan = nil
             allowed = []
             message = nil
-            isProposing = false
+            stamp = nil
             state = .loading
-        } else if state == .idle {
+        } else if state != .loaded, state != .unsupported {
             state = .loading
         }
+        await read(day)
+        for waitingDay in ticks.waiting.keys.sorted() { await sendSets(waitingDay) }
+    }
+
+    private func read(_ day: String) async {
         generation += 1
         let mine = generation
         guard let api = apiProvider() else {
             fail(WorkoutFormat.notConfiguredMessage)
             return
         }
+        let sent = ReadStamp()
         do {
             let answer = try await api.fetchWorkoutPlan(date: day)
-            guard mine == generation else { return }
+            guard day == date else { return }
             allowed = answer.allowedExercises
-            // A proposal on its way will replace the plan; ticks not sent yet are newer than this answer.
+            // A write answered meanwhile: its plan is the newer one.
+            guard mine == generation else { return }
             put(answer.plan)
             state = .loaded
+            stamp = sent
+            if message == rereadFailure { message = nil }
+            rereadFailure = nil
         } catch APIClientError.unexpectedStatus(404) {
             guard mine == generation else { return }
             state = .unsupported
+            stamp = sent
         } catch {
             guard mine == generation, !Task.isCancelled else { return }
             fail(WorkoutFormat.message(for: error))
         }
-        if state == .loaded { await sendSets() }
     }
 
     private func fail(_ text: String) {
-        if state == .loaded { message = text } else { state = .failure(text) }
+        switch state {
+        case .loaded:
+            message = text
+            rereadFailure = text
+        case .unsupported:
+            break
+        case .idle, .loading, .failure:
+            state = .failure(text)
+        }
     }
 
+    /// Ticks not sent yet are newer than the answer; on another list of movements they mean nothing.
     private func put(_ answer: WorkoutPlanDTO?) {
         plan = answer
-        guard let waiting = unsentSets[date] else { return }
-        guard waiting.count == plan?.exercises.count, plan?.status == .accepted else {
-            // The plan was replaced elsewhere: the ticks belong to a list that is gone.
-            unsentSets[date] = nil
+        guard let waiting = ticks.waiting[date] else { return }
+        guard let answer, waiting.belongs(to: answer) else {
+            ticks.waiting[date] = nil
             return
         }
-        for index in waiting.indices { plan?.exercises[index].doneSets = waiting[index] }
+        for (index, done) in waiting.doneSets.enumerated() { plan?.exercises[index].doneSets = done }
+    }
+
+    /// The answer of a write: newer than any read still on its way.
+    private func take(_ answer: WorkoutPlanDTO) {
+        generation += 1
+        plan = answer
+        state = .loaded
+        stamp = ReadStamp()
     }
 
     // MARK: Deciding
 
     func propose(wish: String, minutes: Int?) async {
-        guard !isProposing else { return }
+        let day = date
+        guard !proposing.contains(day) else { return }
         guard let api = proposeAPIProvider() else {
             message = WorkoutFormat.notConfiguredMessage
             return
         }
-        let day = date
         let text = wish.trimmingCharacters(in: .whitespacesAndNewlines)
-        isProposing = true
+        let before = plan
+        proposing.insert(day)
         message = nil
+        defer { proposing.remove(day) }
         do {
             let proposed = try await api.proposeWorkout(
                 date: day, WorkoutProposeDTO(wish: text.isEmpty ? nil : text, minutes: minutes)
             )
-            guard day == date else { return }
-            generation += 1
-            plan = proposed
-            state = .loaded
+            if day == date { take(proposed) }
         } catch {
             guard day == date else { return }
-            message = WorkoutFormat.message(for: error)
+            guard (error as? APIClientError)?.isConnectivity == true else {
+                message = WorkoutFormat.message(for: error)
+                return
+            }
+            // The phone slept or the link broke, and the server may have finished without us.
+            await read(day)
+            guard day == date, plan == before else { return }
+            message = WorkoutFormat.proposalCutMessage
+            rereadFailure = message
         }
-        isProposing = false
     }
 
     func accept() async { await write { try await $0.setWorkoutStatus(date: $1, .accepted) } }
 
-    func skip() async { await write { try await $0.setWorkoutStatus(date: $1, .skipped) } }
+    func skip() async {
+        guard await setsArrived() else { return }
+        await write { try await $0.setWorkoutStatus(date: $1, .skipped) }
+    }
 
-    /// Saves the person's own version; it is accepted at once. False keeps the editor open.
+    /// Saves the person's own version; it is accepted at once. False keeps the editor open. The server keeps
+    /// the sets of the movements that stay, so it must have them first.
     func save(_ draft: WorkoutDraft) async -> Bool {
-        await write { try await $0.saveWorkoutPlan(date: $1, draft.payload) }
+        guard await setsArrived() else { return false }
+        return await write { try await $0.saveWorkoutPlan(date: $1, draft.payload) }
     }
 
     @discardableResult
@@ -145,10 +205,7 @@ final class WorkoutPlanViewModel: ObservableObject {
         defer { isSaving = false }
         do {
             let answer = try await call(api, day)
-            guard day == date else { return true }
-            generation += 1
-            unsentSets[day] = nil
-            plan = answer
+            if day == date { take(answer) }
             return true
         } catch {
             if day == date { message = WorkoutFormat.message(for: error) }
@@ -160,65 +217,92 @@ final class WorkoutPlanViewModel: ObservableObject {
 
     /// A tap on dot `number` fills the sets up to it; on the last filled one it takes that one back.
     func tapSet(exercise index: Int, number: Int) async {
-        guard let current = plan, current.status == .accepted, current.exercises.indices.contains(index) else { return }
-        let exercise = current.exercises[index]
+        guard !isSaving, var changed = plan, changed.status == .accepted, changed.exercises.indices.contains(index) else { return }
+        let exercise = changed.exercises[index]
         guard (1...exercise.sets).contains(number) else { return }
-        plan?.exercises[index].doneSets = exercise.doneSets == number ? number - 1 : number
-        unsentSets[date] = plan?.exercises.map(\.doneSets)
-        await sendSets()
+        changed.exercises[index].doneSets = exercise.doneSets == number ? number - 1 : number
+        await tick(changed)
     }
 
     /// Ends the workout. `markAll` ticks every set first.
     func finish(markAll: Bool) async {
-        guard plan?.status == .accepted else { return }
-        if markAll, let exercises = plan?.exercises {
-            for index in exercises.indices { plan?.exercises[index].doneSets = exercises[index].sets }
-            unsentSets[date] = plan?.exercises.map(\.doneSets)
+        guard !isSaving, var changed = plan, changed.status == .accepted else { return }
+        if markAll {
+            for index in changed.exercises.indices { changed.exercises[index].doneSets = changed.exercises[index].sets }
+            await tick(changed)
         }
-        await sendSets()
         // The server counts the week's volume from the ticks, so it must have them before the end.
-        guard !hasUnsentSets else { return }
+        guard await setsArrived() else { return }
         await write { try await $0.setWorkoutStatus(date: $1, .done) }
     }
 
-    /// One send at a time: ticks made meanwhile go with the next turn of the running loop, and whoever asks
-    /// waits for it.
-    private func sendSets() async {
-        if let sending {
-            await sending.value
+    private func tick(_ changed: WorkoutPlanDTO) async {
+        plan = changed
+        ticks.waiting[date] = WorkoutTicks.Entry(changed)
+        await sendSets(date)
+    }
+
+    /// Whether the server has every tick of the day on screen; says so when it does not.
+    private func setsArrived() async -> Bool {
+        await sendSets(date)
+        guard hasUnsentSets else { return true }
+        if message == nil { message = WorkoutFormat.progressWaitsMessage }
+        return false
+    }
+
+    /// One send per date at a time: ticks made meanwhile go with the next turn of the running loop, and
+    /// whoever asks waits for it.
+    private func sendSets(_ day: String) async {
+        if let running = ticks.sending[day] {
+            await running.value
             return
         }
-        guard unsentSets[date] != nil else { return }
-        let task = Task {
-            defer { sending = nil }
-            await sendLoop(day: date)
-        }
-        sending = task
+        guard ticks.waiting[day] != nil else { return }
+        let task = Task { await sendLoop(day: day) }
+        ticks.sending[day] = task
         await task.value
     }
 
     private func sendLoop(day: String) async {
-        while let sets = unsentSets[day] {
+        defer { ticks.sending[day] = nil }
+        while let waiting = ticks.waiting[day] {
             guard let api = apiProvider() else {
-                message = WorkoutFormat.notConfiguredMessage
+                if day == date { message = WorkoutFormat.notConfiguredMessage }
                 return
             }
             do {
-                let answer = try await api.putWorkoutProgress(date: day, doneSets: sets)
-                guard unsentSets[day] == sets else { continue }
-                unsentSets[day] = nil
+                // A day off the screen was not read since its ticks: its plan may be another one by now.
+                if day != date {
+                    let current = try await api.fetchWorkoutPlan(date: day).plan
+                    guard let current, waiting.belongs(to: current) else {
+                        if ticks.waiting[day] == waiting { ticks.waiting[day] = nil }
+                        continue
+                    }
+                }
+                let answer = try await api.putWorkoutProgress(date: day, doneSets: waiting.doneSets)
+                guard ticks.waiting[day] == waiting else { continue }
+                ticks.waiting[day] = nil
                 if day == date {
-                    generation += 1
-                    plan = answer
+                    take(answer)
                     message = nil
                 }
             } catch {
-                if day == date {
-                    let isOffline = (error as? APIClientError)?.isConnectivity ?? false
-                    message = isOffline ? WorkoutFormat.progressWaitsMessage : WorkoutFormat.message(for: error)
-                }
+                await sendFailed(error, day: day)
                 return
             }
+        }
+    }
+
+    private func sendFailed(_ error: Error, day: String) async {
+        if WorkoutFormat.isRefusal(error) {
+            // The plan was replaced elsewhere: sending the same ticks again can only be refused again.
+            ticks.waiting[day] = nil
+            guard day == date else { return }
+            await read(day)
+            if day == date { message = WorkoutFormat.progressRefusedMessage }
+        } else if day == date {
+            let isOffline = (error as? APIClientError)?.isConnectivity ?? false
+            message = isOffline ? WorkoutFormat.progressWaitsMessage : WorkoutFormat.message(for: error)
         }
     }
 }
