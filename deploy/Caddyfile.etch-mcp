@@ -1,0 +1,27 @@
+# [review:need-review] PHASE-03/326
+# summary: the site block for etch-mcp.claudemods.space — the only way from the internet to the MCP container; to be pasted into the server's Caddyfile by hand
+#
+# The Caddy of that server also serves other sites, so check before reloading:
+#   caddy validate --config /etc/caddy/Caddyfile
+#   systemctl reload caddy
+#
+# The address below is the host's loopback. It is right for a Caddy that runs on
+# the host; a Caddy inside a container has a loopback of its own and needs a
+# shared docker network instead.
+etch-mcp.claudemods.space {
+	header Strict-Transport-Security "max-age=31536000"
+
+	# The service refuses larger bodies too; here they do not even reach it.
+	request_body {
+		max_size 256KB
+	}
+
+	# Caddy replaces the X-Forwarded-For a client sends with the address it saw
+	# (as long as `trusted_proxies` is not set). The password limit counts by it.
+	reverse_proxy 127.0.0.1:8826 {
+		transport http {
+			# etch_workout_propose waits for a model up to 150 seconds.
+			response_header_timeout 180s
+		}
+	}
+}

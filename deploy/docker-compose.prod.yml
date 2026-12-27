@@ -1,4 +1,5 @@
-# [review:need-review] PHASE-03/106, PHASE-03/96, PHASE-03/108, PHASE-03/109, PHASE-03/188, PHASE-03/205
+# [review:need-review] PHASE-03/106, PHASE-03/96, PHASE-03/108, PHASE-03/109, PHASE-03/188, PHASE-03/205, PHASE-03/326
+# summary: PHASE-03/326 adds the `mcp` service: loopback port for Caddy, public https name, read-only filesystem without capabilities, ceilings on memory, processes and logs
 # summary: PHASE-03/205 also publishes the frontend on 127.0.0.1:3000, the target of `tailscale serve` for the HTTPS name passkey needs
 # summary: production override — restart policies, no host port for postgres, ENVIRONMENT=prod (empty API_KEY or "*" in CORS_ORIGINS kills the start), the backups directory mounted so the weekly md export lands on the host disk, and the single `worker` container that owns every background job, and SESSION_SECRET — empty kills the start the same way an empty API_KEY does; plus the two things that make a deploy provable — every dev mount dropped, and the deployed commit stamped on each image
 # summary: PHASE-03/188 binds every published port to BIND_ADDR (the host's Tailscale address, default 127.0.0.1) and actually unpublishes postgres with `!reset` — the empty list it carried before merged into the base mapping and left the database open on the public IP
@@ -191,3 +192,39 @@ services:
     #   docker compose ... down -v     (or: docker volume rm <the anonymous id>)
     # Config alone cannot delete a volume that already exists and is attached.
     volumes: !reset []
+
+  # The one container the internet reaches (PHASE-03/326), through Caddy and
+  # deploy/Caddyfile.etch-mcp. It is not part of `make up`, whose profile is
+  # `web`; services/mcp/README.md has its own command.
+  mcp:
+    restart: always
+    build:
+      context: ./services/mcp
+      labels:
+        org.opencontainers.image.revision: ${GIT_SHA:-unset}
+    environment:
+      MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-https://etch-mcp.claudemods.space}
+      # Caddy writes X-Forwarded-For; without it every attempt at the password
+      # would come from the address of the docker bridge.
+      MCP_TRUST_PROXY: "true"
+    # Loopback, not BIND_ADDR: only Caddy on this host may talk to it, and that
+    # is what makes the header above trustworthy.
+    ports: !override
+      - "127.0.0.1:8826:8826"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Whatever strangers do to it, the rest of Etch on this host keeps its memory,
+    # its processes and its disk. The service takes about 350 MB when all the
+    # connections it allows (MAX_CONNECTIONS) hold a body of the largest size.
+    mem_limit: 512m
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
