@@ -31,6 +31,8 @@
 	<string>Etch проверяет Face ID, прежде чем открыть приложение и ключ API.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Etch читает данные здоровья, чтобы показать ваши метрики.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>Etch ничего не записывает в «Здоровье», только читает.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Etch слушает микрофон, пока вы диктуете итог дня или сообщение в чат.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

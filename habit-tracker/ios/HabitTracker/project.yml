@@ -52,6 +52,8 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         NSHealthShareUsageDescription: Etch читает данные здоровья, чтобы показать ваши метрики.
+        # Etch never writes to Health; App Store Connect requires the text because the entitlement permits it.
+        NSHealthUpdateUsageDescription: Etch ничего не записывает в «Здоровье», только читает.
         NSMicrophoneUsageDescription: Etch слушает микрофон, пока вы диктуете итог дня или сообщение в чат.
         NSSpeechRecognitionUsageDescription: Etch превращает сказанное в текст, чтобы вы могли его поправить и сохранить.
         NSFaceIDUsageDescription: Etch проверяет Face ID, прежде чем открыть приложение и ключ API.
