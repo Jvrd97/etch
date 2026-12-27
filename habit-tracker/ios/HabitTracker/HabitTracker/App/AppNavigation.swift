@@ -65,7 +65,7 @@ enum MoreDestination: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .health: return "Здоровье"
         case .quickMarks: return "Быстрые отметки"
-        case .dailySummary: return "Итог дня"
+        case .dailySummary: return "Рассказать день"
         case .week: return "Неделя"
         case .supplements: return "Добавки"
         case .goals: return "Цели"
