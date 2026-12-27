@@ -1,6 +1,6 @@
 // [review:need-review] PHASE-01/212, PHASE-03/329
 // summary: chat bubbles — a stored message (user, assistant with status note, retrievals and plan card, system note) and the live bubble of the running turn with what the model is busy with
-// summary: PHASE-03/329 — an answer is drawn as Markdown blocks, a long press on a bubble copies its text, rows take plain values so a growing answer redraws only itself
+// summary: PHASE-03/329 — an answer is drawn as Markdown blocks, the person's own words exactly as written, a long press on a bubble copies its text, rows take plain values so a growing answer redraws only itself
 import SwiftUI
 import UIKit
 
@@ -42,7 +42,8 @@ private struct QuestionBubble: View {
 
     var body: some View {
         Bubble(side: .person, source: text) {
-            Text(ChatMarkdown.inline(text))
+            // Not Markdown: a person who writes "100*5*3" means the stars.
+            Text(verbatim: text)
                 .font(DS.Typography.body)
                 .foregroundStyle(DS.Palette.textPrimary)
         }
@@ -54,7 +55,8 @@ private struct QuestionBubble: View {
 
 private struct AnswerBubble: View {
     let text: String
-    var isComplete = true
+    /// An answer still arriving, or cut in the middle, may end inside a mark.
+    let isComplete: Bool
 
     var body: some View {
         Bubble(side: .model, source: text) {
@@ -89,7 +91,7 @@ struct ChatMessageRow: View {
     private var assistant: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.sm) {
             if !message.content.isEmpty {
-                AnswerBubble(text: message.content)
+                AnswerBubble(text: message.content, isComplete: message.status == ChatMessageDTO.completeStatus)
             }
             if let note = ChatViewModel.note(for: message) {
                 Text(note)
@@ -121,7 +123,7 @@ struct ChatTurnView: View {
                 QuestionBubble(text: turn.question)
             }
             if !turn.text.isEmpty {
-                AnswerBubble(text: turn.text, isComplete: !turn.isRunning)
+                AnswerBubble(text: turn.text, isComplete: turn.isWhole)
             }
             switch turn.end {
             case .failed(let failure):

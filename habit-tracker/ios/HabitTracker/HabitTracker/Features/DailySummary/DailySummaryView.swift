@@ -1,6 +1,6 @@
 // [review:need-review] PHASE-01/213, PHASE-01/208, PHASE-03/227, PHASE-03/230, PHASE-03/250, PHASE-03/329
 // summary: day-summary screen — pick the day (today by default, the project's chevron navigator), speak or type it, parse it into a draft (cancellable), review it with every row switchable, then write the checked part; dictation stops when the app leaves the foreground; the screen cannot be left over an unconfirmed write without asking (the sheet: Close button, swipe off; the pushed page: own Back button, swipe back off); an already-applied key (409) ends in a card, not a dead retry button; no NavigationStack of its own; on the More stack a retainer keeps a model with an unconfirmed write across a pop the system makes on its own, and the screen tells the root it must not be popped, each instance under its own token (#230, #250); the retainer adopts the model the screen shows and lets it go after an ordinary exit; the two-finger escape asks like the screen's own Back; the Today sheet hands Today its callback only when the sheet sent a write (applied, 409 or a Close over an unanswered one), so a plain Close leaves Today as it was; a late answer of an old sheet's write closes only its own sheet, and a second close does not forget the first (VoiceDayPresentation, #250)
-// summary: PHASE-03/329 — the live words form inside the text field, lime bars show that the phone hears, a refused microphone leads to iOS Settings
+// summary: PHASE-03/329 — the live words form inside the text field, lime bars show that the phone hears, a refused microphone leads to iOS Settings; both screens open the story that is not written yet, also after the Face ID lock
 import SwiftUI
 
 /// The page pushed from More. It owns its view model, so leaving it drops the idempotency key of a
@@ -15,7 +15,7 @@ struct DailySummaryView: View {
     private let retainer: DailySummaryRetainer
 
     /// The model outlives a pop the system makes on its own (see `AppNavigation`): the retainer
-    /// builds it and hands it back to the next visit while a write waits for its answer.
+    /// builds it and hands it back to the next visit while its story is not written.
     init(retainer: DailySummaryRetainer) {
         self.retainer = retainer
         _viewModel = StateObject(wrappedValue: retainer.model())
@@ -45,7 +45,7 @@ struct DailySummaryView: View {
             .unconfirmedWriteDialog(isPresented: $asksToLeave, leaveTitle: "Выйти без проверки") {
                 // The person chose this: let the stack pop, and let the next visit start clean.
                 leaveHold.release(holdToken)
-                retainer.release()
+                retainer.release(viewModel)
                 dismiss()
             }
     }
@@ -302,6 +302,7 @@ struct DailySummaryContent: View {
 /// would swap Today for its loader and lose the scroll for no reason.
 struct VoiceDayButton: View {
     var onDismiss: () -> Void = {}
+    private let retainer = DailySummaryRetainer()
     /// The sheet's item and the model of the sheet that just went away, kept until `onDismiss` looks at it.
     @State private var presentation = VoiceDayPresentation()
 
@@ -316,7 +317,11 @@ struct VoiceDayButton: View {
         Button {
             presentation.open(
                 VoiceDaySession(
-                    make: { .live(onApplied: $0) },
+                    make: { onApplied in
+                        let model = retainer.model()
+                        model.onApplied = onApplied
+                        return model
+                    },
                     onApplied: { presentation.close(ifShowing: $0) }
                 )
             )
@@ -327,7 +332,7 @@ struct VoiceDayButton: View {
         .frame(minHeight: 44)
         .accessibilityIdentifier("today.voiceDay")
         .sheet(item: item, onDismiss: sheetDismissed) { session in
-            VoiceDaySheet(viewModel: session.model, close: { presentation.close() })
+            VoiceDaySheet(viewModel: session.model, retainer: retainer, close: { presentation.close() })
         }
     }
 
@@ -405,6 +410,7 @@ enum VoiceDayDismissal {
 private struct VoiceDaySheet: View {
     @ObservedObject var viewModel: DailySummaryViewModel
     @State private var asksToClose = false
+    let retainer: DailySummaryRetainer
     let close: () -> Void
 
     var body: some View {
@@ -420,7 +426,12 @@ private struct VoiceDaySheet: View {
                 }
         }
         .interactiveDismissDisabled(viewModel.closeNeedsConfirmation)
-        .unconfirmedWriteDialog(isPresented: $asksToClose, leaveTitle: "Закрыть без проверки") { close() }
+        .onAppear { retainer.adopt(viewModel) }
+        .onDisappear { retainer.screenLeft(viewModel) }
+        .unconfirmedWriteDialog(isPresented: $asksToClose, leaveTitle: "Закрыть без проверки") {
+            retainer.release(viewModel)
+            close()
+        }
     }
 }
 

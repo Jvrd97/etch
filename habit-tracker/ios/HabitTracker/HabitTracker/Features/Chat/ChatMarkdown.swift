@@ -1,5 +1,5 @@
 // [review:need-review] PHASE-03/329
-// summary: Markdown of an answer as blocks the screen can draw — headings, bulleted and numbered lists, code and paragraphs — read line by line by a pure function; while the answer is still arriving the unfinished tail is completed or held back, so raw marks never flash and drawn blocks never vanish
+// summary: Markdown of an answer as blocks the screen can draw — headings, bulleted and numbered lists, code and paragraphs — read line by line by a pure function; while the answer is still arriving the unfinished tail is completed or held back, so raw marks never flash and drawn blocks never vanish; only http and https links can be opened, a product of numbers keeps its stars, and the same text without marks is what VoiceOver says
 import Foundation
 
 enum ChatMarkdown {
@@ -17,6 +17,8 @@ enum ChatMarkdown {
     private static let headingLine = #/(#{1,6})\s+(.+?)(?:\s+#+)?/#
     private static let listLine = #/(\s*)(?:[-*+•]|(\d{1,3})[.)])\s+(\S.*)/#
     private static let bareMark = #/\s*(?:#{1,6}|[-+•]{1,2}|\*{1,3}|_{1,3}|\d{1,3}[.)]?|`{1,2}|~{1,2})\s*/#
+    private static let product = #/(\d)\*(?=\d)/#
+    private static let linkSchemes: Set<String> = ["http", "https"]
     private static let unfinishedLink = #/\[([^\[\]]*)\]\([^)\s]*$/#
 
     /// `isComplete` is false while the answer is still arriving.
@@ -27,8 +29,9 @@ enum ChatMarkdown {
         /// Whether the next plain line belongs to the block above it.
         var continues = false
 
-        if !isComplete, let last = lines.last, !isInsideFence(lines.dropLast()), isUnfinishedMark(last) {
-            lines.removeLast()
+        if !isComplete, let last = lines.last {
+            let isHeldBack = openFence(in: lines.dropLast()).map { $0.mayClose(with: last) } ?? isUnfinishedMark(last)
+            if isHeldBack { lines.removeLast() }
         }
         for line in lines {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
@@ -64,10 +67,43 @@ enum ChatMarkdown {
         return blocks
     }
 
-    /// Bold, italics, code and links inside one block; a text the parser refuses is shown as it is.
+    /// Bold, italics, code and links inside one block; a text the parser refuses is shown as it is. A link
+    /// is written by the model, so it may only lead to a web page: not to a call, a message or another app.
     static func inline(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        guard var result = try? AttributedString(markdown: keepingProducts(text), options: options) else {
+            return AttributedString(text)
+        }
+        for run in result.runs {
+            guard let link = run.link, !linkSchemes.contains(link.scheme?.lowercased() ?? "") else { continue }
+            result[run.range].link = nil
+        }
+        return result
+    }
+
+    /// The words of an answer without its marks.
+    static func plainText(of source: String) -> String {
+        blocks(of: source).map { block in
+            switch block {
+            case .heading(_, let text), .paragraph(let text), .bullet(_, let text):
+                return String(inline(text).characters)
+            case .numbered(_, let number, let text):
+                return "\(number). \(String(inline(text).characters))"
+            case .code(let text):
+                return text
+            }
+        }
+        .joined(separator: "\n")
+    }
+
+    /// "3*10*2" is a product, but its stars read as italics and the numbers would run together into "3102".
+    private static func keepingProducts(_ text: String) -> String {
+        guard text.contains("*") else { return text }
+        // Every second part stands between backticks: code is shown as it is.
+        return text.components(separatedBy: "`").enumerated().map { index, part in
+            index.isMultiple(of: 2) ? part.replacing(product) { "\($0.1)\\*" } : part
+        }
+        .joined(separator: "`")
     }
 
     // MARK: - Lines
@@ -93,12 +129,19 @@ enum ChatMarkdown {
             trimmed.count >= length && trimmed.allSatisfy { $0 == mark }
         }
 
+        /// The line may still grow into the closing fence, or is a line with nothing on it yet.
+        func mayClose(with line: String) -> Bool {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            return trimmed.count < length && trimmed.allSatisfy { $0 == mark }
+        }
+
         func unindented(_ line: String) -> String {
             String(line.dropFirst(min(indent, line.prefix { $0 == " " }.count)))
         }
     }
 
-    private static func isInsideFence(_ lines: ArraySlice<String>) -> Bool {
+    /// The fence these lines leave open.
+    private static func openFence(in lines: ArraySlice<String>) -> Fence? {
         var fence: Fence?
         for line in lines {
             if let open = fence {
@@ -107,7 +150,7 @@ enum ChatMarkdown {
                 fence = Fence(line: line)
             }
         }
-        return fence != nil
+        return fence
     }
 
     private static func isRule(_ trimmed: String) -> Bool {
@@ -163,48 +206,109 @@ enum ChatMarkdown {
         }
     }
 
-    /// Closes the bold, italics or code the answer has opened and not closed yet, drops a mark that has no
-    /// text after it, and shows a half-written link as its title.
+    /// Closes the bold, italics, strikethrough or code the answer has opened and not closed yet, drops a mark
+    /// that has no text after it, and shows a half-written link as its title.
     static func completingInline(_ source: String) -> String {
-        let text = source.replacing(unfinishedLink) { String($0.1) }
-        var open: [String] = []
-        var index = text.startIndex
-        var afterLastMark = text.startIndex
-        while index < text.endIndex {
-            let rest = text[index...]
-            let mark: String?
-            if rest.hasPrefix("`") {
-                mark = "`"
-            } else if open.last == "`" {
-                mark = nil
-            } else if rest.hasPrefix("**") {
-                mark = "**"
-            } else if rest.hasPrefix("*") {
-                // "2 * 3" is a multiplication: an opening star stands right before its word.
-                let next = rest.dropFirst().first
-                mark = open.contains("*") || next.map { !$0.isWhitespace } ?? true ? "*" : nil
-            } else {
-                mark = nil
+        var text = source.replacing(unfinishedLink) { String($0.1) }
+        while true {
+            var marks = InlineMarks()
+            marks.read(text)
+            guard marks.tail > 0 else { return marks.closing(text) }
+            text.removeLast(marks.tail)
+        }
+    }
+
+    /// The marks of a text that are open at its end, by the same rules as the parser of `inline(_:)`.
+    private struct InlineMarks {
+        private static let pairs: Set<Character> = ["*", "_", "~"]
+        private static let escape: Character = "\\"
+        private static let code: Character = "`"
+
+        private var open: [String] = []
+        /// How many characters at the end only begin or half-close a mark: they are held back.
+        private(set) var tail = 0
+
+        mutating func read(_ text: String) {
+            var index = text.startIndex
+            var previous: Character?
+            while index < text.endIndex {
+                let mark = text[index]
+                let isInCode = open.last?.first == Self.code
+                if mark == Self.escape, !isInCode {
+                    let escaped = text.index(after: index)
+                    guard escaped < text.endIndex else { return tail = 1 }
+                    previous = text[escaped]
+                    index = text.index(after: escaped)
+                    continue
+                }
+                guard mark == Self.code || (Self.pairs.contains(mark) && !isInCode) else {
+                    previous = mark
+                    index = text.index(after: index)
+                    continue
+                }
+                let end = text[index...].firstIndex { $0 != mark } ?? text.endIndex
+                let length = text.distance(from: index, to: end)
+                let next = end < text.endIndex ? text[end] : nil
+                let left = mark == Self.code
+                    ? takeCode(length)
+                    : take(mark, length, isAfter: previous, isBefore: next)
+                // Nothing follows it yet: a mark just opened, or one that is not whole.
+                if next == nil, left > 0 { return tail = left }
+                previous = mark
+                index = end
             }
-            guard let mark else {
-                index = text.index(after: index)
-                continue
-            }
-            index = text.index(index, offsetBy: mark.count)
-            if open.last == mark {
+        }
+
+        /// The same text with every open mark closed. A closing mark after a space closes nothing.
+        func closing(_ text: String) -> String {
+            guard !open.isEmpty else { return text }
+            var closed = text
+            while closed.last?.isWhitespace == true { closed.removeLast() }
+            return closed + open.reversed().joined()
+        }
+
+        /// Returns how many characters of the run have not closed anything.
+        private mutating func takeCode(_ length: Int) -> Int {
+            let run = String(repeating: Self.code, count: length)
+            if open.last == run {
                 open.removeLast()
-            } else {
-                open.append(mark)
-                afterLastMark = index
+                return 0
             }
+            if open.last?.first != Self.code { open.append(run) }
+            return length
         }
-        guard let last = open.last else { return text }
-        if afterLastMark == text.endIndex {
-            return completingInline(String(text.dropLast(last.count)))
+
+        private mutating func take(
+            _ mark: Character, _ length: Int, isAfter previous: Character?, isBefore next: Character?
+        ) -> Int {
+            var left = length
+            let touchesWordBefore = previous.map { !$0.isWhitespace } ?? false
+            // "snake_case" is one word, "3*10" is a product and "2**3" a power, but "**3**5" ends the bold.
+            let isInsideWord = mark == "_" && Self.isWord(previous) && Self.isWord(next)
+            let isProduct = mark == "*" && previous?.isNumber == true && next?.isNumber == true
+                && (length == 1 || !open.contains { $0.first == mark })
+            guard !isInsideWord, !isProduct else { return 0 }
+
+            while touchesWordBefore, left > 0, let closed = closable(mark, left) {
+                left -= open.remove(at: closed).count
+            }
+            guard left > 0 else { return 0 }
+            // The rest opens something only right before a word; a lone "~" stands for "about".
+            let canOpen = next.map { !$0.isWhitespace } ?? true
+            guard canOpen, !(mark == "_" && Self.isWord(previous)) else { return next == nil ? left : 0 }
+            if left >= 2 { open.append(String(repeating: mark, count: 2)) }
+            if left % 2 == 1, mark != "~" { open.append(String(mark)) }
+            return left
         }
-        // A closing mark after a space closes nothing.
-        var closed = text
-        while closed.last?.isWhitespace == true { closed.removeLast() }
-        return closed + open.reversed().joined()
+
+        /// The open mark a run of `length` closes: "***a** b*" ends the bold first, though the italics opened last.
+        private func closable(_ mark: Character, _ length: Int) -> Int? {
+            let nearest = open.indices.reversed().prefix { open[$0].first == mark }
+            return nearest.first { open[$0].count == min(length, 2) } ?? nearest.first { open[$0].count <= length }
+        }
+
+        private static func isWord(_ character: Character?) -> Bool {
+            character.map { $0.isLetter || $0.isNumber } ?? false
+        }
     }
 }

@@ -1,5 +1,5 @@
 // [review:need-review] PHASE-01/213, PHASE-03/227, PHASE-03/230, PHASE-03/250, PHASE-03/329
-// summary: tests for DailySummaryViewModel with a faked recognizer and API — the day (today, another day, a key per day), a plan frozen after an unanswered write, a cancellable draft, dictation stopped by a call or the background, dictation lands in the editable text and survives a refusal or a failure, nothing is sent before the person confirms, uncertain rows start off, one Idempotency-Key per plan across retries, journal replace only when asked and possible, ids are named from the catalogue; the on-device flag of the real recognizer request; whether a write ever left the model (a sheet closed without one owes Today no re-read); the retainer keeps only the model the screen adopted and lets it go after an ordinary exit
+// summary: tests for DailySummaryViewModel with a faked recognizer and API — the day (today, another day, a key per day), a plan frozen after an unanswered write, a cancellable draft, dictation stopped by a call or the background, dictation lands in the editable text and survives a refusal or a failure, nothing is sent before the person confirms, uncertain rows start off, one Idempotency-Key per plan across retries, journal replace only when asked and possible, ids are named from the catalogue; the on-device flag of the real recognizer request; whether a write ever left the model (a sheet closed without one owes Today no re-read); the retainer keeps only the model a screen adopted, lets go of one with nothing to lose, and hands an unfinished story or an unanswered write to the screen built after the Face ID lock
 import Speech
 import XCTest
 @testable import HabitTracker
@@ -638,7 +638,7 @@ final class DailySummaryViewModelTests: XCTestCase {
         XCTAssertTrue(held.viewModel.closeNeedsConfirmation)
         let spare = makeHarness()
         var queue = [held.viewModel, spare.viewModel]
-        let retainer = DailySummaryRetainer { queue.removeFirst() }
+        let retainer = DailySummaryRetainer(unfinished: UnfinishedDays()) { queue.removeFirst() }
 
         let first = retainer.model()
         XCTAssertTrue(first === held.viewModel)
@@ -646,7 +646,7 @@ final class DailySummaryViewModelTests: XCTestCase {
         retainer.screenLeft(first)
         XCTAssertTrue(retainer.model() === held.viewModel, "the system popped the screen; the write is still unanswered")
 
-        retainer.release()
+        retainer.release(first)
         XCTAssertTrue(retainer.model() === spare.viewModel, "the person chose to leave: the next visit starts clean")
     }
 
@@ -654,7 +654,7 @@ final class DailySummaryViewModelTests: XCTestCase {
         let first = makeHarness()
         let second = makeHarness()
         var queue = [first.viewModel, second.viewModel]
-        let retainer = DailySummaryRetainer { queue.removeFirst() }
+        let retainer = DailySummaryRetainer(unfinished: UnfinishedDays()) { queue.removeFirst() }
 
         let shown = retainer.model()
         XCTAssertTrue(shown === first.viewModel)
@@ -674,7 +674,7 @@ final class DailySummaryViewModelTests: XCTestCase {
         await shown.viewModel.apply()
         let askedOnly = makeHarness()
         var queue = [askedOnly.viewModel]
-        let retainer = DailySummaryRetainer { queue.removeFirst() }
+        let retainer = DailySummaryRetainer(unfinished: UnfinishedDays()) { queue.removeFirst() }
 
         let neverShown = retainer.model()
         XCTAssertTrue(neverShown === askedOnly.viewModel)
@@ -682,6 +682,88 @@ final class DailySummaryViewModelTests: XCTestCase {
         retainer.screenLeft(neverShown)
 
         XCTAssertTrue(retainer.model() === shown.viewModel, "leaving of a model that was not adopted changes nothing")
+    }
+
+    // MARK: - The Face ID lock
+
+    /// What a screen built after the unlock opens: its retainer is new, only the list outlives the lock.
+    private func modelAfterUnlock(_ days: UnfinishedDays, spare: DailySummaryViewModel) -> DailySummaryViewModel {
+        DailySummaryRetainer(unfinished: days) { spare }.model()
+    }
+
+    func testTheFaceIDLockDoesNotTakeWhatWasDictated() async {
+        let told = makeHarness()
+        let spare = makeHarness()
+        let days = UnfinishedDays()
+        var screen: DailySummaryRetainer? = DailySummaryRetainer(unfinished: days) { told.viewModel }
+        screen?.adopt(told.viewModel)
+        told.viewModel.showPreviousDay()
+        await told.viewModel.dictation.start()
+        told.speech.holdsFinalPhrase = true
+        told.speech.emit("съел борщ")
+        await waitUntil { told.viewModel.dictation.interim == "съел борщ" }
+        told.viewModel.dictation.stopForBackground()
+
+        // The lock takes the screen before the recognizer has given its last word.
+        screen?.screenLeft(told.viewModel)
+        screen = nil
+        told.speech.landFinalPhrase("Съел борщ и котлету.")
+        await told.viewModel.dictation.finished()
+
+        let shown = modelAfterUnlock(days, spare: spare.viewModel)
+        XCTAssertEqual(shown.transcript, "Съел борщ и котлету.")
+        XCTAssertEqual(shown.entryDate, "2026-10-24", "the story stays with the day it was told about")
+        XCTAssertEqual(shown.dictation.problem, Dictation.leftForeground)
+    }
+
+    func testTheFaceIDLockDoesNotForgetAnUnansweredWrite() async {
+        let h = await harnessWithPlanAndFailedWrite(APIClientError.timeout)
+        let days = UnfinishedDays()
+        DailySummaryRetainer(unfinished: days).adopt(h.viewModel)
+
+        let shown = modelAfterUnlock(days, spare: makeHarness().viewModel)
+        await shown.apply()
+
+        XCTAssertEqual(h.api.applies.count, 2)
+        XCTAssertEqual(Set(h.api.applies.map(\.key)).count, 1, "the day is not written twice")
+    }
+
+    func testAWrittenOrEmptyStoryIsNotOfferedAgain() async {
+        let written = makeHarness()
+        written.viewModel.transcript = "день"
+        written.api.draftResult = .success(plan(metrics: [metric()]))
+        await written.viewModel.generate()
+        await written.viewModel.apply()
+        let empty = makeHarness()
+        let spare = makeHarness()
+        let days = UnfinishedDays()
+        DailySummaryRetainer(unfinished: days).adopt(written.viewModel)
+        DailySummaryRetainer(unfinished: days).adopt(empty.viewModel)
+
+        XCTAssertTrue(modelAfterUnlock(days, spare: spare.viewModel) === spare.viewModel)
+    }
+
+    func testAnEmptyScreenDoesNotPushOutAnUnfinishedStory() {
+        let told = makeHarness()
+        told.viewModel.transcript = "съел борщ"
+        let empty = makeHarness()
+        let days = UnfinishedDays()
+        let more = DailySummaryRetainer(unfinished: days)
+        DailySummaryRetainer(unfinished: days).adopt(told.viewModel)
+        more.adopt(empty.viewModel)
+        more.screenLeft(empty.viewModel)
+
+        XCTAssertTrue(modelAfterUnlock(days, spare: makeHarness().viewModel) === told.viewModel)
+    }
+
+    func testEveryScreenOfTheAppSharesOneListOfUnfinishedStories() {
+        let told = makeHarness()
+        told.viewModel.transcript = "съел борщ"
+        let beforeTheLock = DailySummaryRetainer()
+        beforeTheLock.adopt(told.viewModel)
+        defer { beforeTheLock.release(told.viewModel) }
+
+        XCTAssertTrue(DailySummaryRetainer().model() === told.viewModel)
     }
 
     // MARK: - Whether a write ever left the model

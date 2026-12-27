@@ -1,12 +1,14 @@
 // [review:need-review] PHASE-01/212, PHASE-03/329
 // summary: Chat screen replacing the #208 placeholder — message feed with the live bubble of the running turn, composer, history sheet and new-conversation button in the toolbar
-// summary: PHASE-03/329 — an answer keeps arriving while another tab is open, an empty chat offers four questions to tap, a failed question has "Повторить" under it, the feed follows the answer until the person scrolls away, the microphone stops with the screen
+// summary: PHASE-03/329 — an answer keeps arriving while another tab is open, an empty chat offers four questions to tap, a failed question has "Повторить" under it, the feed follows the answer until the person scrolls away, the microphone stops with the screen, VoiceOver says the finished answer and every problem while the chat is on screen
 import SwiftUI
 
 struct ChatView: View {
     @StateObject private var viewModel: ChatViewModel
     @State private var isHistoryOpen = false
     @State private var followsAnswer = true
+    /// The tab stays alive behind another one, and VoiceOver must not read the chat over it.
+    @State private var isOnScreen = false
     @Environment(\.scenePhase) private var scenePhase
 
     private static let bottomID = "chat-bottom"
@@ -61,14 +63,25 @@ struct ChatView: View {
             }
         }
         .task { await viewModel.refresh() }
-        // Only the microphone stops with the screen: an answer goes on until it ends or is stopped.
-        .onDisappear { viewModel.dictation.stop() }
+        .onAppear { isOnScreen = true }
+        .onDisappear {
+            isOnScreen = false
+            // Only the microphone stops with the screen: an answer goes on until it ends or is stopped.
+            viewModel.dictation.stop()
+        }
+        .onChange(of: viewModel.announcement) { _, new in say(new?.text) }
+        .onChange(of: viewModel.notice) { _, new in say(new) }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { viewModel.dictation.stopForBackground() }
         }
         .sheet(isPresented: $isHistoryOpen) {
             ChatHistoryView(viewModel: viewModel) { isHistoryOpen = false }
         }
+    }
+
+    private func say(_ text: String?) {
+        guard let text, isOnScreen, scenePhase == .active else { return }
+        AccessibilityNotification.Announcement(text).post()
     }
 
     @ViewBuilder
@@ -149,12 +162,14 @@ struct ChatView: View {
 
     private var stuckBanner: some View {
         VStack(spacing: DS.Spacing.sm) {
-            Text("Сервер ещё держит этот ответ открытым. Подождите или сбросьте разговор, чтобы писать дальше.")
+            Text("Сервер ещё пишет этот ответ, он появится здесь сам. Если ответа долго нет, сбросьте разговор.")
                 .font(DS.Typography.caption)
                 .foregroundStyle(DS.Palette.warning)
                 .multilineTextAlignment(.center)
-            Button("Сбросить разговор") {
+            Button {
                 Task { await viewModel.reset() }
+            } label: {
+                Text("Сбросить разговор").padding(.horizontal, DS.Spacing.lg)
             }
             .buttonStyle(LimeButtonStyle(prominent: false))
             .fixedSize()
