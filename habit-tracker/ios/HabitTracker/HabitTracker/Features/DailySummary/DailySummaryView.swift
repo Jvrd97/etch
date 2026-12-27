@@ -138,6 +138,8 @@ struct DailySummaryContent: View {
                 Image(systemName: "chevron.right").frame(minWidth: 44, minHeight: 44)
             }
             .disabled(!viewModel.canShowNextDay)
+            // The lime of the whole row hides that this one arrow is off on today.
+            .opacity(viewModel.canShowNextDay || !viewModel.canChangeDay ? 1 : 0.3)
             .accessibilityLabel("Следующий день")
         }
         .foregroundStyle(DS.Palette.lime)
