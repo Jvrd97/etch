@@ -3187,3 +3187,14 @@ ADR: `docs/PHASE-03/ADRs/in-review/ADR-0023-plan-line-writes-category-history.md
 - 422, у которого `input` нельзя записать в JSON (`\ud800`, `NaN`), отдаётся без `input` (`PrintableRefusalRoute`). Действует на все ручки `app/api/training.py`, остальные роутеры не тронуты.
 
 Проверки круга 3: полный `pytest tests -n 6` — 3942 passed, 3 skipped (2 — живой CLI, 1 — выходной по канону); ruff, формат, `mypy --strict app` чистые; одна голова `d5f7a9b1c3e6`. 19 намеренных поломок: 18 пойманы сразу, для девятнадцатой (`pattern_of` у строки с двумя движениями) тест уточнён и её ловит. Не проверено: настоящая модель, iOS, MCP.
+
+## 2026-12-27 — PHASE-03/334, PHASE-03/337: отказ AI по ключу и замер чтений
+
+Файлов кода 13, миграций нет.
+
+- `app/llm/client.py`, `app/llm/cli.py`, `app/llm/chat/client.py` (mod) — `LLMAccessError`: провайдер не принял ключ. CLI говорит об этом строкой без кода, поэтому `is_access_refused` ищет её слова; сам вывод наружу и в лог не идёт.
+- `app/api/llm_failure.py` (new) — один перевод ошибки модели в ответ: отказ ключу — 503 (повтор не поможет), остальное — прежний 502 ручки. `training`, `insights`, `daily_summary`, `onboarding`, `supplement_advice`, `week_review`, `chat` (mod) зовут его; у чата код `llm_access_refused`.
+- `tests/test_llm_access.py` (new).
+- `tools/measure_reads.py` (new, #337) — SQL, строки, КБ и процессорное время чтений экранов на двух объёмах данных.
+
+Замер: у 13 чтений привычек число SQL одинаково на 10 × 30 и 40 × 365; ещё 11 чтений (цели, день, здоровье, чаты…) шли по пустым таблицам, их рост не измерен. Код ради скорости не менялся. Полный `pytest -n 5` — 3971 passed, 3 skipped; ruff и `mypy --strict app tools/measure_reads.py` чистые. Не проверено: настоящая модель.
