@@ -107,7 +107,7 @@ def test_the_skeleton_follows_a_canon_whose_edges_moved() -> None:
     assert constraints.check_all(built.draft, moved) == []
     starts = {item.code: item.starts_at for item in built.draft.items}
     assert starts["старт работы"] is not None
-    assert starts["старт работы"].astimezone().hour == 9
+    assert starts["старт работы"].hour == 9
 
 
 # --- what the skeleton is made of --------------------------------------------
