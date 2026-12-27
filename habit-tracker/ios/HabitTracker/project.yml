@@ -1,5 +1,5 @@
 # [review:need-review] PHASE-01/03-ios-scaffold-settings, PHASE-02/65, PHASE-01/208
-# summary: XcodeGen spec for the app, tests, read-only HealthKit with background delivery, automatic signing under the owner's personal team, usage strings for microphone, speech and Face ID
+# summary: XcodeGen spec for the app, tests, read-only HealthKit with background delivery, automatic signing under the owner's personal team, usage strings for microphone, speech and Face ID, version and build number from build settings for TestFlight
 name: HabitTracker
 options:
   bundleIdPrefix: com.daniilbystrov.habittracker
@@ -20,6 +20,10 @@ targets:
     settings:
       base:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # TestFlight rejects a second upload with the same build number;
+        # ios/scripts/testflight.sh overrides CURRENT_PROJECT_VERSION per upload.
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
     entitlements:
       path: HabitTracker/HabitTracker.entitlements
       properties:
@@ -29,7 +33,22 @@ targets:
       path: HabitTracker/Info.plist
       properties:
         CFBundleDisplayName: Etch
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # Only the OS's own HTTPS and Keychain: exempt, so TestFlight skips the export-compliance question.
+        ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
+        # The iOS defaults, spelled out: an iPad build without all four orientations
+        # fails App Store Connect validation (iPad multitasking).
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         NSHealthShareUsageDescription: Habit Tracker читает данные здоровья, чтобы показать ваши метрики.
         NSMicrophoneUsageDescription: Habit Tracker слушает микрофон, пока вы диктуете итог дня.
         NSSpeechRecognitionUsageDescription: Habit Tracker распознаёт продиктованный итог дня, чтобы записать его текстом.
