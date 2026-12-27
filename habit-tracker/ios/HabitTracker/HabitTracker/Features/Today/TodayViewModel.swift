@@ -6,6 +6,8 @@
 // [review:need-review] PHASE-03/240 — only the new OutboxAction case named in one switch (markSupplementTaken)
 // summary: PHASE-03/242 — the load reads alongside the queue's send instead of after it, and its records are dropped when a re-read started by a delivery is already newer on screen (the cache keeps the newer records, no offline label over them); a failed re-read after a background delivery leaves no error
 // summary: Today screen state — loads categories + entries + all avoid streaks in one request through the read cache (serves last snapshot + offline flag when the network is down); POST for form under an Idempotency-Key, idempotent checklist PUT; a form or checklist save that fails offline goes to the shared outbox under the key of its attempt and shows as a pending row derived from the queue until delivered, then the day's records are re-read quietly; a checklist save whose day still waits in the queue goes through the queue too; Happened is one server-decided tap (own key kept across a retry) with undo of the relapse this screen wrote and optional details; re-reads the day after a quick-mark tap; deletes an entry of the day
+// [review:need-review] PHASE-03/327
+// summary: PHASE-03/327 — the table that orders the cards also feeds the two weeks of bars on each card (memory only, never the disk), and the progress of the day
 // [review:need-review] PHASE-03/310
 // summary: PHASE-03/310 round 2 — an appearance after midnight reads again whatever the age of the snapshot; the cache takes no answer of a server the address moved away from
 // summary: PHASE-03/310 — the screen opens on the cached snapshot of today (no loader, no network wait) and reads again only when it is not recent; the snapshot carries its day, and a snapshot of another day neither opens the screen nor shows its records as today's offline; the streak read leaves with the first wave when the known categories have an avoid one, and never waits for the table
@@ -45,6 +47,9 @@ final class TodayViewModel: ObservableObject {
     /// during `load()`. A category missing here has no streak to show (either it
     /// is not an avoid category, or the streak read failed and degraded away).
     @Published private(set) var streaks: [Int: CategoryStreakDTO] = [:]
+    /// The last `TodayOrdering.trendDays` days of each category for the bars of its card, today last. Kept in
+    /// memory only: a history is not written to the phone's disk.
+    @Published private(set) var trends: [Int: [Double?]] = [:]
     /// Set when the streak read failed while the rest of the screen loaded: the Streaks section says
     /// the numbers are missing instead of taking a working screen away.
     @Published private(set) var streaksError: String?
@@ -67,7 +72,7 @@ final class TodayViewModel: ObservableObject {
         case savingDetails(RelapseRecordedDTO)
     }
 
-    static let notConfiguredMessage = "Set the server address in Settings"
+    static let notConfiguredMessage = "Укажите адрес сервера: «Ещё» → «Настройки»"
     static let refreshFailedMessage = "Экран не обновился"
     static let streaksFailedMessage = "Не удалось загрузить серии."
     static let relapseFailedMessage = "Не удалось записать срыв"
@@ -118,6 +123,7 @@ final class TodayViewModel: ObservableObject {
     /// re-read is followed by one more, so a burst of presses reads the day twice, not once per press.
     private var markRereadQueue: Set<Int> = []
     private var isRereadingAfterMark = false
+    private var trendTable: TrendTable?
 
     /// Primary init: the provider is re-evaluated on every load, so Settings
     /// changes (server address / API key) take effect without an app restart.
@@ -361,7 +367,7 @@ final class TodayViewModel: ObservableObject {
         } catch let error as APIClientError {
             failLoad(error.userMessage, showsData: showsData, load: load)
         } catch {
-            failLoad("Unexpected error", showsData: showsData, load: load)
+            failLoad("Что-то пошло не так", showsData: showsData, load: load)
         }
         await flushing.value
     }
@@ -416,6 +422,7 @@ final class TodayViewModel: ObservableObject {
             shownDay = todayString
         }
         streaks = value.streaks
+        rebuildTrends()
     }
 
     /// The cached snapshot gets the server's records now on screen, so an offline start shows them.
@@ -458,6 +465,8 @@ final class TodayViewModel: ObservableObject {
         let sentUnder = cache.scope
         let fetch = Task { () -> [Int: CategoryUsage]? in
             guard let table = try? await api.fetchTable(dateFrom: range.from, dateTo: range.to) else { return nil }
+            trendTable = TrendTable(table)
+            rebuildTrends()
             return TodayOrdering.usage(from: table)
         }
         let limit = usageReadLimit
@@ -481,6 +490,29 @@ final class TodayViewModel: ObservableObject {
             }
             return previousUsage()
         }
+    }
+
+    private func rebuildTrends() {
+        guard let trendTable else { return }
+        let today = todayString
+        trends = Dictionary(uniqueKeysWithValues: categories.map {
+            ($0.id, trendTable.values(of: $0, today: today, days: TodayOrdering.trendDays))
+        })
+    }
+
+    /// A screen opened from a recent snapshot asks the server nothing, so its cards have no bars: they are
+    /// read once behind it. A failure leaves the plain chart sign.
+    func loadTrendsIfMissing() async {
+        guard trendTable == nil, state == .loaded, let api = apiProvider() else { return }
+        let range = usageWindow()
+        guard let table = try? await api.fetchTable(dateFrom: range.from, dateTo: range.to) else { return }
+        trendTable = TrendTable(table)
+        rebuildTrends()
+    }
+
+    /// How much of the day is recorded, from what is on screen.
+    var progress: TodayProgress {
+        TodayProgress(categories: categories, entries: todayEntries)
     }
 
     private func previousUsage() -> [Int: CategoryUsage]? {
@@ -941,7 +973,7 @@ final class TodayViewModel: ObservableObject {
             saveErrorMessage = error.userMessage
             return false
         } catch {
-            saveErrorMessage = "Unexpected error"
+            saveErrorMessage = "Что-то пошло не так"
             return false
         }
     }

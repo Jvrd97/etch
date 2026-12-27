@@ -58,7 +58,7 @@ final class LifeViewModel: ObservableObject {
         case failure(String)
     }
 
-    static let notConfiguredMessage = "Укажите адрес сервера в More → Settings"
+    static let notConfiguredMessage = "Укажите адрес сервера в Ещё → Настройки"
     static let loadFailedMessage = "Не удалось загрузить дни"
     static let cacheKey = "life.days"
 

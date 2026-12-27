@@ -1,4 +1,5 @@
 // [review:need-review] PHASE-03/294
+// [review:need-review] PHASE-03/327 — the icon tile, the total under the name, two weeks of bars that open the chart
 // summary: the Today card of a category counted in one number, laid out as on the web — the name opens the history, an input takes any amount, the step buttons adjust it, the plus records it (an empty input records the step, or one)
 // [review:need-review] PHASE-03/316
 // summary: PHASE-03/316 — the plus is never dimmed: each press is queued and shown at once
@@ -11,6 +12,8 @@ struct TodayNumberCard: View {
     let summary: String
     let hasEntries: Bool
     let hasPending: Bool
+    /// The last two weeks for the bars; empty while they are not read.
+    let trend: [Double?]
     @ObservedObject var viewModel: TodayViewModel
     let onOpenHistory: () -> Void
 
@@ -31,8 +34,11 @@ struct TodayNumberCard: View {
 
     var body: some View {
         Card {
-            VStack(alignment: .leading, spacing: DS.Spacing.sm) {
-                header
+            VStack(alignment: .leading, spacing: DS.Spacing.md) {
+                HStack(spacing: DS.Spacing.sm) {
+                    header
+                    ChartJumpButton(category: category, values: trend)
+                }
                 inputRow
             }
         }
@@ -42,22 +48,21 @@ struct TodayNumberCard: View {
     private var header: some View {
         Button(action: onOpenHistory) {
             HStack(spacing: DS.Spacing.md) {
-                if let icon = category.icon, !icon.isEmpty {
-                    Text(icon).font(DS.Typography.section)
+                DSIconTile(icon: category.icon, name: category.name, colorHex: category.color)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(category.name)
+                        .font(DS.Typography.card)
+                        .foregroundStyle(DS.Palette.textPrimary)
+                        .lineLimit(2)
+                    Text(summary)
+                        .font(DS.Typography.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(hasEntries ? DS.Palette.lime : DS.Palette.textSecondary)
                 }
-                Text(category.name)
-                    .font(DS.Typography.card)
-                    .foregroundStyle(DS.Palette.textPrimary)
-                Spacer()
+                Spacer(minLength: 0)
                 if hasPending {
                     PendingRowTag()
                 }
-                Text(summary)
-                    .font(DS.Typography.card)
-                    .foregroundStyle(hasEntries ? DS.Palette.lime : DS.Palette.textSecondary)
-                Image(systemName: "chevron.right")
-                    .font(DS.Typography.caption)
-                    .foregroundStyle(DS.Palette.textDisabled)
             }
             .frame(minHeight: DS.Spacing.xxl + DS.Spacing.md)
             .contentShape(Rectangle())

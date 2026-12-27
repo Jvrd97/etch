@@ -195,7 +195,7 @@ enum HealthMetricsFormat {
 
     // MARK: States in words
 
-    static let notConfiguredMessage = "Укажите адрес сервера в More → Settings"
+    static let notConfiguredMessage = "Укажите адрес сервера в Ещё → Настройки"
     static let loadFailedMessage = "Не удалось загрузить данные здоровья"
     static let syncHint = "Данных ещё нет — откройте «Синк и журнал» и нажмите «Отправить за 7 дней»."
 

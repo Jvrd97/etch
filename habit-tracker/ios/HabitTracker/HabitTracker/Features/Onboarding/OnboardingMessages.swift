@@ -3,7 +3,7 @@
 import Foundation
 
 enum OnboardingMessages {
-    static let notConfigured = "Укажите адрес сервера в More → Settings"
+    static let notConfigured = "Укажите адрес сервера в Ещё → Настройки"
     static let templatesFailed = "Не удалось загрузить шаблоны"
     static let templatesApplyFailed = "Не удалось добавить шаблоны"
     static let draftFailed = "Не удалось построить план"

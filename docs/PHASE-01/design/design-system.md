@@ -10,10 +10,14 @@
 
 | Токен | Значение |
 |---|---|
-| background | `#090909` |
-| surface | `#141414` |
-| card (elevated) | `#1A1A1A` |
-| primary (lime) | `#B8FF36` |
+| background | `#0A0A0B` |
+| surface | `#101113` |
+| card (elevated) | `#17181A` |
+| card stroke | `#2A2B2E` |
+| track (пустая часть кольца и полосы) | `#2C2D31` |
+| primary (lime) | `#C6FF4A` |
+| sky (второй показатель) | `#7FD6FF` |
+| amber (внимание без тревоги) | `#FFB454` |
 | secondary green | `#69E76A` |
 | text primary | `#FFFFFF` |
 | text secondary | `#A3A3A3` |
@@ -23,16 +27,20 @@
 | danger | `#EF4444` |
 | info | `#60A5FA` |
 
+Значения в таблице — iOS с 2026-12-27 (#327): тот же стиль, оттенки взяты из макета сводки. Web живёт на прежних `#090909`, `#141414`, `#1A1A1A`, `#B8FF36`, пока его не обновили отдельной задачей.
+
 ## Стиль
 
 - Dark UI, glass + matte, скругления 20–28 px, много воздуха, минимум градиентов, без декоративных иллюстраций.
-- Типографика: SF Pro Display (iOS) / Inter (web). H1 36 Bold, Section 22 Semibold, Card 18 Medium, Body 16 Regular, Caption 13 Medium.
+- Типографика: SF Pro Display (iOS) / Inter (web). web: H1 36 Bold, Section 22 Semibold, Card 18 Medium, Body 16 Regular, Caption 13 Medium. iOS: системные стили (`largeTitle`, `title2`, `body`, `callout`, `footnote`), чтобы текст рос вместе с настройкой размера шрифта; числа — округлый `title3`.
 - Иконки: SF Symbols (iOS) / Lucide (web), stroke 2px.
 - Акцент — лайм: активный таб, primary-кнопки, прогресс-кольца, свечение при завершении привычки.
 
 ## Ключевые паттерны (из ref.png)
 
-- Навигация: нижний tab bar (iOS) / верхняя навигация (web) — Dashboard, Today, Table, Journal, Settings; активный пункт лаймовый.
+- Навигация iOS: нижняя панель «Сегодня, День, Сводка, Чат, Ещё»; сводка стоит в центре, остальные экраны собраны в «Ещё» группами. Web: верхняя навигация — Dashboard, Today, Table, Journal, Settings. Активный пункт лаймовый.
+- Графики с «Сегодня»: кнопка в шапке открывает «Графики», столбики за 14 дней на карточке привычки — подсказка, лист дня ведёт в график этой привычки.
+- Тренировка дня: карточка на «Сегодня», «Дне» и «Сводке»; по нажатию — лист с планом, кружок на каждый подход.
 - Dashboard: hero-карточка Health Score с круговой диаграммой, 4 KPI, recent activity, quick actions.
 - Today: календарная лента сверху, карточки привычек с круговым прогрессом и кнопкой «+».
 - Table: grid в духе GitHub Contributions — интенсивность цвета ячейки от значения, тап → детали дня.

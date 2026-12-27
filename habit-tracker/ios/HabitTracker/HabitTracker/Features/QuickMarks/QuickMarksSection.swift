@@ -1,4 +1,5 @@
 // [review:need-review] PHASE-01/210, PHASE-03/225, PHASE-03/242
+// [review:need-review] PHASE-03/327 — a done button goes quiet: a lime tint and lime words instead of a solid lime card
 // summary: PHASE-03/242 — both targets of a card say "ждёт отправки: N" to VoiceOver while its presses wait in the queue
 // summary: the quick-mark buttons of Today — a card per button (name and counter open the day's sets, the trailing plus or tick adds one), planned badge, lime when done, the undo chip of the last tap, the offline banner (queued presses are counted by the shared outbox strip of the screen)
 import SwiftUI
@@ -62,7 +63,7 @@ private struct QuickMarkCard: View {
     let onTap: () -> Void
 
     private var foreground: Color {
-        mark.done ? DS.Palette.background : DS.Palette.textPrimary
+        mark.done ? DS.Palette.lime : DS.Palette.textPrimary
     }
 
     var body: some View {
@@ -75,13 +76,14 @@ private struct QuickMarkCard: View {
                                 .font(DS.Typography.caption)
                                 .padding(.horizontal, DS.Spacing.xs)
                                 .background(
-                                    (mark.done ? DS.Palette.background : DS.Palette.lime).opacity(0.18),
+                                    DS.Palette.lime.opacity(0.18),
                                     in: RoundedRectangle(cornerRadius: DS.Radius.chip / 2)
                                 )
                         }
                         Text(mark.label)
                             .font(DS.Typography.card)
-                            .lineLimit(1)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.85)
                     }
                     if !mark.caption.isEmpty {
                         Text(mark.caption)
@@ -103,8 +105,11 @@ private struct QuickMarkCard: View {
 
             Button(action: onTap) {
                 Image(systemName: mark.kind == QuickMarkDTO.kindCheck ? "checkmark" : "plus")
-                    .font(DS.Typography.section)
-                    .frame(width: 52)
+                    .font(DS.Typography.card)
+                    .foregroundStyle(DS.Palette.lime)
+                    .frame(width: 36, height: 36)
+                    .background(DS.Palette.lime.opacity(0.14), in: Circle())
+                    .frame(width: 56)
                     .frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
             }
@@ -115,11 +120,11 @@ private struct QuickMarkCard: View {
         }
         .foregroundStyle(foreground)
         .frame(minHeight: 56)
-        .background(mark.done ? DS.Palette.lime : DS.Palette.card)
+        .background(mark.done ? DS.Palette.lime.opacity(0.10) : DS.Palette.card)
         .clipShape(RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
-                .stroke(mark.done ? DS.Palette.lime : DS.Palette.cardStroke, lineWidth: 1)
+                .strokeBorder(mark.done ? DS.Palette.lime.opacity(0.35) : Color.white.opacity(0.07), lineWidth: 1)
         )
     }
 }

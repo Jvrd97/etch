@@ -61,7 +61,7 @@ enum CategoryValidationError: Equatable {
     var message: String {
         switch self {
         case .emptyName:
-            return "Category name can't be empty"
+            return "У категории должно быть название"
         case .fieldEmptyName(let index):
             return "Field \(index + 1) needs a name"
         case .selectWithoutOptions(let index):
@@ -84,7 +84,7 @@ final class CategoriesViewModel: ObservableObject {
     @Published private(set) var categories: [CategoryDTO] = []
     @Published var saveErrorMessage: String?
 
-    static let notConfiguredMessage = "Set the server address in Settings"
+    static let notConfiguredMessage = "Укажите адрес сервера: «Ещё» → «Настройки»"
     static let selectFieldType = "select"
 
     private let apiProvider: () -> CategoriesAPI?
@@ -118,7 +118,7 @@ final class CategoriesViewModel: ObservableObject {
         } catch let error as APIClientError {
             state = .failure(error.userMessage)
         } catch {
-            state = .failure("Unexpected error")
+            state = .failure("Что-то пошло не так")
         }
     }
 
@@ -155,7 +155,7 @@ final class CategoriesViewModel: ObservableObject {
             saveErrorMessage = error.userMessage
             return false
         } catch {
-            saveErrorMessage = "Unexpected error"
+            saveErrorMessage = "Что-то пошло не так"
             return false
         }
     }
@@ -185,7 +185,7 @@ final class CategoriesViewModel: ObservableObject {
             saveErrorMessage = error.userMessage
             return false
         } catch {
-            saveErrorMessage = "Unexpected error"
+            saveErrorMessage = "Что-то пошло не так"
             return false
         }
     }
@@ -202,7 +202,7 @@ final class CategoriesViewModel: ObservableObject {
             saveErrorMessage = error.userMessage
             return false
         } catch {
-            saveErrorMessage = "Unexpected error"
+            saveErrorMessage = "Что-то пошло не так"
             return false
         }
     }

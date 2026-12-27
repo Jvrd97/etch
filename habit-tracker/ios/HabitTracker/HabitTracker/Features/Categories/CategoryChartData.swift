@@ -1,4 +1,5 @@
 // [review:need-review] PHASE-01/36-ios-category-charts
+// [review:need-review] PHASE-03/327 — period and mode labels in Russian
 // summary: pure category-chart helpers (parity with web chart-data/chart-utils) — series/axes/units, cell parsing, per-day points, period slicing, cumulative folding, checklist "X of N" bars, per-field streaks
 import Foundation
 
@@ -14,10 +15,10 @@ enum ChartPeriod: String, CaseIterable, Identifiable {
     /// Short label for the period picker.
     var label: String {
         switch self {
-        case .sevenDays: return "7 days"
-        case .thirtyDays: return "30 days"
-        case .ninetyDays: return "90 days"
-        case .all: return "All"
+        case .sevenDays: return "7 дней"
+        case .thirtyDays: return "30 дней"
+        case .ninetyDays: return "90 дней"
+        case .all: return "Всё"
         }
     }
 
@@ -41,8 +42,8 @@ enum ChartMode: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .perDay: return "Per day"
-        case .cumulative: return "Cumulative"
+        case .perDay: return "По дням"
+        case .cumulative: return "Нарастающим"
         }
     }
 }

@@ -1,4 +1,5 @@
 // [review:need-review] PHASE-01/36-ios-category-charts
+// [review:need-review] PHASE-03/327 — reached from Today in one tap; words in Russian, dates as people say them
 // summary: Category detail screen — header, quick-add, Swift Charts section (CategoryChartView), date-sectioned history; edit form reuses the shared generic EntryEditView
 import SwiftUI
 
@@ -20,17 +21,17 @@ struct CategoryDetailView: View {
                 EntryEditView(viewModel: viewModel, fields: viewModel.category.fields)
             }
             .confirmationDialog(
-                "Delete this entry?",
+                "Удалить запись?",
                 isPresented: deletionBinding,
                 titleVisibility: .visible,
                 presenting: pendingDeletion
             ) { entry in
-                Button("Delete", role: .destructive) {
+                Button("Удалить", role: .destructive) {
                     Task { await viewModel.deleteEditEntry(id: entry.id) }
                 }
-                Button("Cancel", role: .cancel) {}
+                Button("Отмена", role: .cancel) {}
             } message: { _ in
-                Text("This permanently removes the entry and its values.")
+                Text("Запись и её значения исчезнут навсегда.")
             }
     }
 
@@ -38,7 +39,7 @@ struct CategoryDetailView: View {
     private var content: some View {
         switch viewModel.state {
         case .idle, .loading:
-            NeonLoader(label: "Loading")
+            NeonLoader(label: "Загружаю")
         case .failure(let message):
             DSErrorState(message: message) {
                 Task { await viewModel.load() }
@@ -56,13 +57,13 @@ struct CategoryDetailView: View {
             }
             .listRowBackground(DS.Palette.card)
 
-            Section("Chart") {
+            Section("График") {
                 CategoryChartView(viewModel: viewModel)
             }
             .listRowBackground(DS.Palette.card)
 
             ForEach(viewModel.groupedByDate, id: \.date) { group in
-                Section(group.date) {
+                Section(DayFormat.title(of: group.date)) {
                     ForEach(group.entries) { entry in
                         entryRow(entry)
                     }
@@ -72,7 +73,7 @@ struct CategoryDetailView: View {
 
             if viewModel.groupedByDate.isEmpty {
                 Section {
-                    Text("No entries yet. Add the first value above.")
+                    Text("Записей пока нет. Добавьте первое значение выше.")
                         .font(DS.Typography.caption)
                         .foregroundStyle(DS.Palette.textSecondary)
                 }
@@ -84,14 +85,11 @@ struct CategoryDetailView: View {
 
     private var header: some View {
         HStack(spacing: DS.Spacing.md) {
-            ColorSwatch(hex: viewModel.category.color)
+            DSIconTile(icon: viewModel.category.icon, name: viewModel.category.name, colorHex: viewModel.category.color)
             VStack(alignment: .leading, spacing: DS.Spacing.xs) {
                 Text(viewModel.category.name)
                     .font(DS.Typography.section)
                     .foregroundStyle(DS.Palette.textPrimary)
-                Text("\(viewModel.category.fields.count) fields")
-                    .font(DS.Typography.caption)
-                    .foregroundStyle(DS.Palette.textSecondary)
             }
             Spacer()
         }
@@ -110,7 +108,7 @@ struct CategoryDetailView: View {
                     Image(systemName: "plus.circle.fill")
                         .foregroundStyle(DS.Palette.lime)
                 }
-                .accessibilityLabel("Add \(field.name)")
+                .accessibilityLabel("Добавить: \(field.name)")
                 .disabled(
                     viewModel.quickAddValue
                         .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -136,7 +134,7 @@ struct CategoryDetailView: View {
             Button(role: .destructive) {
                 pendingDeletion = entry
             } label: {
-                Label("Delete", systemImage: "trash")
+                Label("Удалить", systemImage: "trash")
             }
         }
     }

@@ -95,7 +95,7 @@ final class HealthMetricsViewModelTests: XCTestCase {
     func testNotConfiguredIsSaidInWords() async {
         let model = HealthMetricsViewModel(apiProvider: { nil }, cacheStore: InMemoryCacheStore(), now: { self.moment }, calendar: calendar)
         await model.load()
-        XCTAssertEqual(model.state, .failure("Укажите адрес сервера в More → Settings"))
+        XCTAssertEqual(model.state, .failure("Укажите адрес сервера в Ещё → Настройки"))
     }
 
     func testARefreshThatFailsKeepsTheScreen() async {

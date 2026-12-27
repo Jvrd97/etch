@@ -32,11 +32,14 @@
 	<key>NSHealthShareUsageDescription</key>
 	<string>Habit Tracker читает данные здоровья, чтобы показать ваши метрики.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Habit Tracker слушает микрофон, пока вы диктуете итог дня.</string>
+	<string>Etch слушает микрофон, пока вы диктуете итог дня или сообщение в чат.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Habit Tracker распознаёт продиктованный итог дня, чтобы записать его текстом.</string>
+	<string>Etch превращает сказанное в текст, чтобы вы могли его поправить и сохранить.</string>
 	<key>UILaunchScreen</key>
-	<dict/>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

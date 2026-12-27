@@ -1,3 +1,4 @@
+// [review:need-review] PHASE-03/327 — words of the screen in Russian
 // [review:need-review] PHASE-01/32-ios-lime-tech-design-pass, PHASE-01/208
 // summary: Journal screen — Lime Tech dark restyle: card feed rows, lime tags, neon loader, DS error/empty states; compose sheet + swipe-delete
 import SwiftUI
@@ -12,7 +13,7 @@ struct JournalView: View {
 
     var body: some View {
         content
-            .navigationTitle("Journal")
+            .navigationTitle(MoreDestination.journal.title)
             .dsScreenBackground()
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -20,7 +21,7 @@ struct JournalView: View {
                         viewModel.beginComposing()
                     } label: {
                         Image(systemName: "square.and.pencil")
-                            .accessibilityLabel("New journal entry")
+                            .accessibilityLabel("Новая запись")
                     }
                 }
             }
@@ -29,17 +30,17 @@ struct JournalView: View {
             JournalComposeView(viewModel: viewModel)
         }
         .confirmationDialog(
-            "Delete this entry?",
+            "Удалить запись?",
             isPresented: deletionBinding,
             titleVisibility: .visible,
             presenting: pendingDeletion
         ) { entry in
-            Button("Delete", role: .destructive) {
+            Button("Удалить", role: .destructive) {
                 Task { await viewModel.deleteEntry(id: entry.id) }
             }
-            Button("Cancel", role: .cancel) {}
+            Button("Отмена", role: .cancel) {}
         } message: { _ in
-            Text("This permanently removes the entry.")
+            Text("Запись исчезнет навсегда.")
         }
     }
 
@@ -54,7 +55,7 @@ struct JournalView: View {
     private var content: some View {
         switch viewModel.state {
         case .idle, .loading:
-            NeonLoader(label: "Loading")
+            NeonLoader(label: "Загружаю")
         case .failure(let message):
             DSErrorState(message: message) {
                 Task { await viewModel.load() }
@@ -68,10 +69,10 @@ struct JournalView: View {
     private var feed: some View {
         if viewModel.entries.isEmpty {
             DSEmptyState(
-                title: "No entries yet",
+                title: "Записей пока нет",
                 systemImage: "book.closed",
-                message: "Tap the compose button to write about your day.",
-                action: (label: "New entry", run: { viewModel.beginComposing() })
+                message: "Нажмите на карандаш и напишите о своём дне.",
+                action: (label: "Новая запись", run: { viewModel.beginComposing() })
             )
         } else {
             List {
@@ -82,7 +83,7 @@ struct JournalView: View {
                             Button(role: .destructive) {
                                 pendingDeletion = entry
                             } label: {
-                                Label("Delete", systemImage: "trash")
+                                Label("Удалить", systemImage: "trash")
                             }
                         }
                 }
@@ -141,27 +142,27 @@ struct JournalComposeView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Entry") {
-                    TextField("Title (optional)", text: $viewModel.draftTitle)
-                    TextField("Date (YYYY-MM-DD)", text: $viewModel.draftDate)
+                Section("Запись") {
+                    TextField("Заголовок (можно без него)", text: $viewModel.draftTitle)
+                    TextField("Дата (ГГГГ-ММ-ДД)", text: $viewModel.draftDate)
                         .keyboardType(.numbersAndPunctuation)
                 }
                 .listRowBackground(DS.Palette.card)
-                Section("Mood") {
-                    Picker("Mood", selection: $viewModel.draftMood) {
-                        Text("None").tag(String?.none)
+                Section("Настроение") {
+                    Picker("Настроение", selection: $viewModel.draftMood) {
+                        Text("Не указано").tag(String?.none)
                         ForEach(JournalMood.allCases) { mood in
                             Text(mood.label).tag(String?.some(mood.rawValue))
                         }
                     }
                 }
                 .listRowBackground(DS.Palette.card)
-                Section("How was your day?") {
-                    TextField("Write about your day…", text: $viewModel.draftContent, axis: .vertical)
+                Section("Как прошёл день?") {
+                    TextField("Расскажите о своём дне…", text: $viewModel.draftContent, axis: .vertical)
                         .lineLimit(4...12)
                 }
                 .listRowBackground(DS.Palette.card)
-                Section("Tags") {
+                Section("Метки") {
                     TextField("comma, separated, tags", text: $viewModel.draftTags)
                         .autocorrectionDisabled()
                 }
@@ -174,14 +175,14 @@ struct JournalComposeView: View {
                 }
             }
             .dsScreenBackground()
-            .navigationTitle("New Entry")
+            .navigationTitle("Новая запись")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { viewModel.cancelComposing() }
+                    Button("Отмена") { viewModel.cancelComposing() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { Task { await save() } }
+                    Button("Сохранить") { Task { await save() } }
                         .disabled(isSaving)
                 }
             }

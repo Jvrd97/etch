@@ -923,7 +923,7 @@ final class DayViewModel: ObservableObject {
             if case .unexpectedStatus = apiError, let fallback { return fallback }
             return apiError.userMessage
         }
-        return fallback ?? "Unexpected error"
+        return fallback ?? "Что-то пошло не так"
     }
 }
 

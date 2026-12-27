@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/327
+// summary: PHASE-03/327 — the summary is the middle tab and shares the model of Today; More is drawn by groups
 // [review:need-review] PHASE-01/274
 // [review:need-review] PHASE-01/270 — day jump to the Day model, week start, Life open closure
 // [review:need-review] PHASE-01/265 — the «Жизнь» row under More (one screen line)
@@ -15,6 +17,10 @@ struct RootView: View {
     @State private var summaryRetainer = DailySummaryRetainer()
     /// Owned here so a jump from Life can send the Day tab to a date.
     @StateObject private var dayModel = DayViewModel.live()
+    /// Owned here because the summary shows the same day: a tap on Today is counted there at once.
+    @StateObject private var todayModel = TodayViewModel.live()
+    /// The workout of the phone's day, shared by Today and the summary; the Day tab reads its own date.
+    @StateObject private var workoutModel = WorkoutPlanViewModel.live()
 
     var body: some View {
         TabView(selection: $navigation.selectedTab) {
@@ -25,6 +31,8 @@ struct RootView: View {
             }
         }
         .tint(DS.Palette.lime)
+        // The app speaks Russian whatever the phone does: dates of charts and pickers follow it.
+        .environment(\.locale, Locale(identifier: "ru_RU"))
         .onChange(of: navigation.dayJump) { _, jump in
             if let jump, dayModel.select(date: jump.value) { Task { await dayModel.show(date: jump.value) } }
         }
@@ -35,13 +43,13 @@ struct RootView: View {
     private func content(for tab: AppTab) -> some View {
         switch tab {
         case .today:
-            NavigationStack { TodayView(viewModel: .live()) }
+            NavigationStack { TodayView(viewModel: todayModel, workout: workoutModel) }
         case .day:
             NavigationStack { DayView(viewModel: dayModel) }
         case .chat:
             NavigationStack { ChatView() }
-        case .health:
-            NavigationStack { HealthMetricsView(viewModel: .live()) }
+        case .summary:
+            NavigationStack { DashboardView(viewModel: .live(), today: todayModel, workout: workoutModel) { navigation.open($0) } }
         case .more:
             NavigationStack(path: Binding(get: { navigation.morePath }, set: { navigation.setMorePath($0) })) {
                 MoreList()
@@ -61,8 +69,8 @@ struct RootView: View {
     @ViewBuilder
     private func screen(for destination: MoreDestination) -> some View {
         switch destination {
-        case .dashboard:
-            DashboardView(viewModel: .live()) { navigation.open($0) }
+        case .health:
+            HealthMetricsView(viewModel: .live())
         case .quickMarks:
             QuickMarksView()
         case .dailySummary:
@@ -98,10 +106,17 @@ struct RootView: View {
 /// Root of the More tab: every screen that has no tab of its own.
 private struct MoreList: View {
     var body: some View {
-        List(MoreDestination.allCases) { destination in
-            NavigationLink(value: destination) {
-                Label(destination.title, systemImage: destination.systemImage)
-                    .foregroundStyle(DS.Palette.textPrimary)
+        List(MoreGroup.allCases) { group in
+            Section(group.title) {
+                ForEach(group.screens) { destination in
+                    NavigationLink(value: destination) {
+                        Label {
+                            Text(destination.title).foregroundStyle(DS.Palette.textPrimary)
+                        } icon: {
+                            Image(systemName: destination.systemImage).foregroundStyle(DS.Palette.lime)
+                        }
+                    }
+                }
             }
             .listRowBackground(DS.Palette.card)
         }

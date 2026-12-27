@@ -37,7 +37,9 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         # Only the OS's own HTTPS and Keychain: exempt, so TestFlight skips the export-compliance question.
         ITSAppUsesNonExemptEncryption: false
-        UILaunchScreen: {}
+        # The colour of the app itself: the default is white and flashes before a black screen.
+        UILaunchScreen:
+          UIColorName: LaunchBackground
         # The iOS defaults, spelled out: an iPad build without all four orientations
         # fails App Store Connect validation (iPad multitasking).
         UISupportedInterfaceOrientations:
@@ -50,8 +52,8 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         NSHealthShareUsageDescription: Habit Tracker читает данные здоровья, чтобы показать ваши метрики.
-        NSMicrophoneUsageDescription: Habit Tracker слушает микрофон, пока вы диктуете итог дня.
-        NSSpeechRecognitionUsageDescription: Habit Tracker распознаёт продиктованный итог дня, чтобы записать его текстом.
+        NSMicrophoneUsageDescription: Etch слушает микрофон, пока вы диктуете итог дня или сообщение в чат.
+        NSSpeechRecognitionUsageDescription: Etch превращает сказанное в текст, чтобы вы могли его поправить и сохранить.
         NSFaceIDUsageDescription: Habit Tracker проверяет Face ID, прежде чем открыть приложение и ключ API.
         # Dev app talks to a local backend over plain HTTP (localhost / Tailscale IP).
         NSAppTransportSecurity:

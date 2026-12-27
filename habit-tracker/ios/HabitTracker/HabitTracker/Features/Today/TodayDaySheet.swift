@@ -1,5 +1,6 @@
 // [review:need-review] PHASE-01/210
 // summary: the day of one category behind a Today card, with its earlier days under it as a history — the quick-mark sets of the day (when a button answers for the category) above the day's records, a record deleted by swipe, a new record through the quick-entry sheet, and the buttons' totals re-read after anything that changed them
+// [review:need-review] PHASE-03/327 — the first row opens the chart of the category
 // [review:need-review] PHASE-03/316
 // summary: PHASE-03/316 — a record's «ждёт» tag shows only when its save waits, not while it is merely on its way
 // [review:need-review] PHASE-03/318
@@ -25,6 +26,22 @@ struct TodayDaySheet: View {
     var body: some View {
         NavigationStack {
             List {
+                if let category = target.category {
+                    Section {
+                        NavigationLink {
+                            CategoryDetailView(viewModel: .live(category: category))
+                        } label: {
+                            HStack(spacing: DS.Spacing.md) {
+                                Label("График", systemImage: "chart.bar.xaxis")
+                                    .foregroundStyle(DS.Palette.lime)
+                                SparkBars(values: viewModel.trends[category.id] ?? [], spacing: 3)
+                                    .frame(height: 24)
+                            }
+                        }
+                        .accessibilityIdentifier("today.day.chart")
+                    }
+                    .listRowBackground(DS.Palette.card)
+                }
                 if let mark = target.mark {
                     QuickMarkDaySetsSection(mark: mark, quickMarks: quickMarks)
                 }

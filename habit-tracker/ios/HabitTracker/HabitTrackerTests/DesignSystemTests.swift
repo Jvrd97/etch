@@ -1,4 +1,5 @@
 // [review:need-review] PHASE-01/32-ios-lime-tech-design-pass
+// [review:need-review] PHASE-03/327 — the lime of the owner's mock-up
 // summary: unit tests for DesignSystem hex-literal color parsing (palette tokens resolve to correct RGB)
 import SwiftUI
 import UIKit
@@ -18,16 +19,16 @@ final class DesignSystemTests: XCTestCase {
 
     func testLimeTokenResolvesToReferenceRGB() {
         let (r, g, b) = rgb(DS.Palette.lime)
-        XCTAssertEqual(r, 0xB8 / 255.0, accuracy: 0.01)
+        XCTAssertEqual(r, 0xC6 / 255.0, accuracy: 0.01)
         XCTAssertEqual(g, 0xFF / 255.0, accuracy: 0.01)
-        XCTAssertEqual(b, 0x36 / 255.0, accuracy: 0.01)
+        XCTAssertEqual(b, 0x4A / 255.0, accuracy: 0.01)
     }
 
     func testBackgroundTokenIsNearBlack() {
         let (r, g, b) = rgb(DS.Palette.background)
-        XCTAssertEqual(r, 0x09 / 255.0, accuracy: 0.01)
-        XCTAssertEqual(g, 0x09 / 255.0, accuracy: 0.01)
-        XCTAssertEqual(b, 0x09 / 255.0, accuracy: 0.01)
+        XCTAssertEqual(r, 0x0A / 255.0, accuracy: 0.01)
+        XCTAssertEqual(g, 0x0A / 255.0, accuracy: 0.01)
+        XCTAssertEqual(b, 0x0A / 255.0, accuracy: 0.01)
     }
 
     func testHexLiteralInitParsesArbitraryValue() {

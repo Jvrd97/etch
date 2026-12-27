@@ -295,7 +295,7 @@ enum WeekFormat {
 
     // MARK: Errors
 
-    static let notConfiguredMessage = "Укажите адрес сервера в More → Settings"
+    static let notConfiguredMessage = "Укажите адрес сервера в Ещё → Настройки"
     static let narrativeNeedsNetwork = "Итог пишется на сервере: нужна сеть. Проверьте соединение и повторите."
     static let narrativeFallback = "Не удалось написать итог недели."
     static let narrativeSlow = "Модель отвечает долго. Повторите чуть позже."

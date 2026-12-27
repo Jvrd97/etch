@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/327
+// summary: PHASE-03/327 — the summary is the middle tab, Health moved behind it and under More, More is grouped, every title in Russian
 // [review:need-review] PHASE-01/274
 // [review:need-review] PHASE-01/270 — AppDestination.day/.week, Jump and weekStart
 // [review:need-review] PHASE-01/265 — the «Жизнь» row under More (one case, one title, one icon)
@@ -8,23 +10,23 @@
 // summary: root navigation model — five tabs in mobile-web order, the screens behind More, and the routing of in-app jumps (+ the Неделя row under More, #229); More screens that hold an unconfirmed write block the system's pop to the root (a second tap on the selected tab), #230; the block is a set of holders, one token per screen instance, so an old screen going away cannot lift the block of the new one (#250)
 import Foundation
 
-/// Tabs of the root bar, in the order the mobile web shows them.
+/// Tabs of the root bar. The summary of everything stands in the middle.
 enum AppTab: String, CaseIterable, Identifiable {
     case today
     case day
+    case summary
     case chat
-    case health
     case more
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .today: return "Today"
-        case .day: return "Day"
-        case .chat: return "Chat"
-        case .health: return "Health"
-        case .more: return "More"
+        case .today: return "Сегодня"
+        case .day: return "День"
+        case .summary: return "Сводка"
+        case .chat: return "Чат"
+        case .more: return "Ещё"
         }
     }
 
@@ -33,7 +35,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .today: return "sun.max"
         case .day: return "calendar.badge.checkmark"
         case .chat: return "bubble.left.and.bubble.right"
-        case .health: return "heart.text.square"
+        case .summary: return "circle.hexagongrid.fill"
         case .more: return "ellipsis.circle"
         }
     }
@@ -41,7 +43,7 @@ enum AppTab: String, CaseIterable, Identifiable {
 
 /// Screens listed under the More tab, in list order.
 enum MoreDestination: String, CaseIterable, Identifiable, Hashable {
-    case dashboard
+    case health
     case quickMarks
     case dailySummary
     case week
@@ -61,27 +63,27 @@ enum MoreDestination: String, CaseIterable, Identifiable, Hashable {
 
     var title: String {
         switch self {
-        case .dashboard: return "Dashboard"
+        case .health: return "Здоровье"
         case .quickMarks: return "Быстрые отметки"
-        case .dailySummary: return "Day summary"
+        case .dailySummary: return "Итог дня"
         case .week: return "Неделя"
         case .supplements: return "Добавки"
         case .goals: return "Цели"
         case .roles: return "Роли"
-        case .categories: return "Categories"
-        case .table: return "Table"
-        case .entries: return "History"
-        case .journal: return "Journal"
-        case .insights: return "Insights"
+        case .categories: return "Категории"
+        case .table: return "Таблица"
+        case .entries: return "История"
+        case .journal: return "Дневник"
+        case .insights: return "Разборы"
         case .life: return "Жизнь"
         case .onboarding: return "Онбординг"
-        case .settings: return "Settings"
+        case .settings: return "Настройки"
         }
     }
 
     var systemImage: String {
         switch self {
-        case .dashboard: return "square.grid.2x2"
+        case .health: return "heart.text.square"
         case .quickMarks: return "bolt"
         case .dailySummary: return "square.and.pencil"
         case .week: return "calendar"
@@ -96,6 +98,34 @@ enum MoreDestination: String, CaseIterable, Identifiable, Hashable {
         case .life: return "square.grid.3x3"
         case .onboarding: return "wand.and.stars"
         case .settings: return "gear"
+        }
+    }
+}
+
+/// The groups of the More list. Every screen stands in exactly one.
+enum MoreGroup: String, CaseIterable, Identifiable {
+    case records
+    case plans
+    case insight
+    case setup
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .records: return "Записи"
+        case .plans: return "Планы"
+        case .insight: return "Что получается"
+        case .setup: return "Настройка"
+        }
+    }
+
+    var screens: [MoreDestination] {
+        switch self {
+        case .records: return [.dailySummary, .journal, .entries, .table]
+        case .plans: return [.week, .goals, .roles, .supplements]
+        case .insight: return [.health, .insights, .life]
+        case .setup: return [.categories, .quickMarks, .onboarding, .settings]
         }
     }
 }
@@ -136,7 +166,7 @@ struct AppNavigation: Equatable {
     private(set) var refusedPops = 0
 
     /// A More screen is pushed on top of what More already shows, so Back from a
-    /// Journal opened off the Dashboard returns to the Dashboard.
+    /// Journal opened off Goals returns to Goals.
     mutating func open(_ destination: AppDestination) {
         switch destination {
         case .tab(let tab):

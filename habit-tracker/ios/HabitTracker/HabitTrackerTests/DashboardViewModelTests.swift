@@ -59,7 +59,7 @@ final class DashboardViewModelTests: XCTestCase {
     func testWithoutAServerAddressTheScreenSaysSo() async {
         let viewModel = DashboardViewModel(apiProvider: { nil }, cacheStore: InMemoryCacheStore(), now: { Date() })
         await viewModel.load()
-        XCTAssertEqual(viewModel.state, .failure("Укажите адрес сервера в More → Settings"))
+        XCTAssertEqual(viewModel.state, .failure("Укажите адрес сервера в Ещё → Настройки"))
     }
 
     func testAServerErrorIsShownInWords() async {

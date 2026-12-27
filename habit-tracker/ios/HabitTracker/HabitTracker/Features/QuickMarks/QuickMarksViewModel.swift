@@ -43,7 +43,7 @@ final class QuickMarksViewModel: ObservableObject {
     /// screen's state, and a screen that is not told keeps showing the day as it was.
     var onDayChanged: ((Int) -> Void)?
 
-    static let notConfiguredMessage = "Set the server address in Settings"
+    static let notConfiguredMessage = "Укажите адрес сервера: «Ещё» → «Настройки»"
     static let tapFailedMessage = "Отметку записать не удалось."
     static let undoFailedMessage = "Отменить отметку не удалось."
     static let cacheKey = "today.quickmarks"
@@ -254,7 +254,7 @@ final class QuickMarksViewModel: ObservableObject {
         } catch let error as APIClientError {
             fail(error.userMessage, showsData: showsData)
         } catch {
-            fail("Unexpected error", showsData: showsData)
+            fail("Что-то пошло не так", showsData: showsData)
         }
         await flushing.value
     }

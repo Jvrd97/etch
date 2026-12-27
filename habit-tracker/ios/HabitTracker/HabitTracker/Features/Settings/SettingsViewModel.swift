@@ -153,14 +153,14 @@ final class SettingsViewModel: ObservableObject {
         do {
             try saveSettings()
         } catch {
-            connectionState = .failure("Failed to save settings")
+            connectionState = .failure("Не удалось сохранить настройки")
             return
         }
 
         // The address and key were just saved, so the production factory reads back
         // exactly what the user typed — the check runs the same wiring every screen uses.
         guard let client = APIClient.live(defaults: defaults, keychain: keychain, session: session) else {
-            connectionState = .failure("Invalid server address")
+            connectionState = .failure("Адрес сервера не похож на адрес")
             return
         }
         do {
@@ -169,7 +169,7 @@ final class SettingsViewModel: ObservableObject {
         } catch let error as APIClientError {
             connectionState = .failure(error.userMessage)
         } catch {
-            connectionState = .failure("Unexpected error")
+            connectionState = .failure("Что-то пошло не так")
         }
     }
 }

@@ -928,3 +928,15 @@ Avoid-стрик карточка «N дней чистый» на экране 
 ### #316 круг 3
 
 Файлы (4 mod). `Cache/OutboxQueue.swift`: попытка без сверки с /day бывает только в пределах `quietPeriod` от нажатия (`!isOverdue`). Остановленный flush снимает это право у всех записей, которые остались ждать. Так отметка за упавшей записью или замена неотправленной, ушедшая позже, сначала читает день, и сдвинутая на вебе отметка получает отказ `markChangedReason`, а не перезапись. Ещё в этом файле `retryDelays` стал `nonisolated` (предупреждение Swift 6). `TodayViewModel`: запись другого дня не кладётся в наложение. Тесты: +3 в `OptimisticWritesTests` (отметка за упавшей записью, замена после quietPeriod, голый PUT сразу после нажатия). Мутация: со старым условием падают оба теста блокера. Проверки: полный xcodebuild test на swarm-mobile-02 1267/0.
+
+## 2026-12-27 — #327 свежий вид, сводка в центре, графики с «Сегодня»
+
+Вид: `DesignSystem/DesignSystem.swift` (палитра из макета сводки, системные стили текста, `DSSectionHeader`, `DSIconTile`, `DSProgressRing`, `DSChip`, `dsField()`), `DashboardComponents.swift` (берёт цвета из DS), `LaunchBackground.colorset` и `project.yml` (стартовый экран цвета приложения вместо белого). Вкладки: `App/AppNavigation.swift`, `App/RootView.swift` (Сегодня, День, Сводка, Чат, Ещё; «Ещё» группами; одна `TodayViewModel` на «Сегодня» и сводку). Сводка: `DashboardView.swift` (карточка дня сверху, здоровье открывается отсюда), `Features/Today/TodayGlance.swift` (new). Графики: `Features/Charts/*` (new: одно чтение на 90 дней, периоды 7/30/90), столбики за 14 дней на карточке привычки — только в памяти. Русские надписи: Journal, Entries, Table, Categories, Settings, правка записи, общие сообщения моделей.
+
+Тесты: `EtchRefreshTests.swift` (new), `AppNavigationTests`, `DesignSystemTests`, `DashboardViewModelTests`, `HealthMetricsViewModelTests` (mod).
+
+## 2026-12-27 — #328 тренировка на день
+
+`API/DTOs+Training.swift`, `API/APIClient+Training.swift` (new: пять ручек `/training/plan/{date}`), `Features/Training/*` (new): `WorkoutPlanViewModel` (план только в памяти; подходы видны сразу и уходят целым списком, неотправленные ждут следующей отправки; «Закончил» ждёт, пока подходы дойдут; сервер без ручки прячет карточку), `WorkoutFormat` (слова, черновик и его проверки), `WorkoutPlanCard`, `WorkoutPlanView`, `WorkoutEditorView`. Карточка стоит на «Сегодня», «Дне» (по дате дня) и сводке.
+
+Тесты: `WorkoutPlanTests.swift` (new). Весь набор: 1309, 0 падений (iPhone 17, iOS 27.2). Путь «предложение → беру → подходы → закончил» пройден в симуляторе на пробном сервере; настоящая модель не вызывалась.

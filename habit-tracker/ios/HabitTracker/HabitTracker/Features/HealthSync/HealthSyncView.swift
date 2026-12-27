@@ -55,7 +55,7 @@ final class HealthSyncViewModel: ObservableObject {
         case .nothingToSend:
             return "За 7 дней нет шагов, пульса покоя и сна. Если доступ закрыт, откройте его в Настройках"
         case .notConfigured:
-            return "Укажите адрес сервера в More → Settings"
+            return "Укажите адрес сервера в Ещё → Настройки"
         case .skipped:
             return "Отправка при запуске ничего не отправила: на этом устройстве нет данных «Здоровья» или доступ к ним ещё не запрошен"
         case .failed(let failure):

@@ -1,3 +1,4 @@
+// [review:need-review] PHASE-03/327 — words of the screen in Russian
 // [review:need-review] PHASE-01/37-ios-insights, PHASE-01/208
 // summary: Insights screen — period selector + "разбор периода" with neon loader, 503 hint, Markdown report render, history list with detail sheet
 import SwiftUI
@@ -11,7 +12,7 @@ struct InsightsView: View {
 
     var body: some View {
         content
-            .navigationTitle("Insights")
+            .navigationTitle(MoreDestination.insights.title)
             .dsScreenBackground()
         .task { await viewModel.load() }
         .sheet(item: $viewModel.openedReport) { report in
@@ -112,7 +113,7 @@ struct InsightsView: View {
     private var history: some View {
         switch viewModel.historyState {
         case .idle, .loading:
-            NeonLoader(label: "Loading")
+            NeonLoader(label: "Загружаю")
                 .frame(height: 160)
         case .failure(let message):
             DSErrorState(message: message) {

@@ -11,6 +11,8 @@ struct CategoryUsage: Codable, Equatable {
 enum TodayOrdering {
     /// The window of the count, today included.
     static let windowDays = 30
+    /// The days of bars on a card; they come out of the same read.
+    static let trendDays = 14
 
     /// Entries per category over the table's days. The table counts entries per field cell, not per
     /// category, so a day takes the largest `entry_count` among the category's cells: a floor of the day's

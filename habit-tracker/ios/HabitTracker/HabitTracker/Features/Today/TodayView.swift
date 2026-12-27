@@ -5,6 +5,9 @@
 // summary: Today screen — quick-mark buttons first (they take over the legacy cards of their categories), avoid streak cards with a one-tap Happened that leads to the relapse history, habit cards with the quick-entry sheet, a card opens the day's sets and records; offline banner atop when data came from the read cache, and the shared offline-queue strip (waiting and not-sent writes of every screen)
 // [review:need-review] PHASE-03/310
 // summary: PHASE-03/310 — the cached day and buttons are drawn before the first frame, and coming back to the tab reads again only what is not recent
+// [review:need-review] PHASE-03/327
+// [review:need-review] PHASE-03/328 — the workout of the day under the voice button
+// summary: PHASE-03/327 — the date, what is left and the ring of the day on top; every card carries two weeks of bars that open its chart, the toolbar opens all charts; one card language with an icon tile; a ticked box goes quiet; words in Russian
 // [review:need-review] PHASE-03/316
 // summary: PHASE-03/316 — the plus is never dimmed (every press counts), the card's «ждёт» tag follows writes that wait
 import SwiftUI
@@ -24,13 +27,15 @@ struct DaySheetTarget: Identifiable {
 struct TodayView: View {
     @StateObject private var viewModel: TodayViewModel
     @StateObject private var quickMarks: QuickMarksViewModel
+    @ObservedObject private var workout: WorkoutPlanViewModel
     @State private var selectedCategory: CategoryDTO?
     @State private var daySheet: DaySheetTarget?
     @State private var detailsCategory: CategoryDTO?
     @State private var fieldCategory: CategoryDTO?
     @State private var whenCategory: CategoryDTO?
 
-    init(viewModel: TodayViewModel, quickMarks: QuickMarksViewModel? = nil) {
+    init(viewModel: TodayViewModel, workout: WorkoutPlanViewModel, quickMarks: QuickMarksViewModel? = nil) {
+        self.workout = workout
         _viewModel = StateObject(wrappedValue: viewModel)
         _quickMarks = StateObject(wrappedValue: quickMarks ?? .live())
     }
@@ -43,7 +48,18 @@ struct TodayView: View {
             OutboxQueueBar(queue: OutboxLive.shared)
             content
         }
-        .navigationTitle("Today")
+        .navigationTitle(AppTab.today.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                NavigationLink {
+                    ChartsView(viewModel: .live())
+                } label: {
+                    Label("Графики", systemImage: "chart.bar.xaxis")
+                }
+                .accessibilityIdentifier("today.charts")
+            }
+        }
         .dsScreenBackground()
         .onAppear {
             // Before the first frame: the cached day is drawn instead of the loader.
@@ -58,6 +74,7 @@ struct TodayView: View {
             async let today: Void = viewModel.appear()
             async let marks: Void = quickMarks.appear()
             _ = await (today, marks)
+            await viewModel.loadTrendsIfMissing()
         }
         .sheet(item: $selectedCategory) { category in
             QuickEntrySheet(category: category, viewModel: viewModel)
@@ -86,7 +103,7 @@ struct TodayView: View {
     private var content: some View {
         switch viewModel.state {
         case .idle, .loading:
-            NeonLoader(label: "Loading")
+            NeonLoader(label: "Загружаю день")
         case .failure(let message):
             DSErrorState(message: message) {
                 Task { await reload() }
@@ -126,14 +143,15 @@ struct TodayView: View {
                         .accessibilityIdentifier("today.error")
                 }
                 DSEmptyState(
-                    title: "No habits yet",
+                    title: "Привычек пока нет",
                     systemImage: "checkmark.circle",
-                    message: "Create a category to start tracking today."
+                    message: "Добавьте категорию: «Ещё» → «Категории»."
                 )
             }
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.Spacing.lg) {
+                    TodayGlanceHeader(day: viewModel.todayString, progress: viewModel.progress)
                     if let message = viewModel.saveErrorMessage {
                         Text(message)
                             .font(DS.Typography.caption)
@@ -141,12 +159,13 @@ struct TodayView: View {
                             .accessibilityIdentifier("today.error")
                     }
                     VoiceDayButton { Task { await reload() } }
+                    WorkoutPlanCard(model: workout, day: viewModel.todayString)
                     if !quickMarks.marks.isEmpty {
-                        sectionLabel("Быстрые отметки")
+                        DSSectionHeader(title: "Быстрые отметки")
                         QuickMarksSection(viewModel: quickMarks) { openDaySheet(for: $0) }
                     }
                     if !avoidCategories.isEmpty {
-                        sectionLabel("Streaks")
+                        DSSectionHeader(title: "Без срывов")
                         if let message = viewModel.streaksError {
                             Text(message)
                                 .font(DS.Typography.caption)
@@ -157,9 +176,7 @@ struct TodayView: View {
                         }
                     }
                     if !plainCategories.isEmpty {
-                        if !quickMarks.marks.isEmpty || !avoidCategories.isEmpty {
-                            sectionLabel("Habits")
-                        }
+                        DSSectionHeader(title: "Привычки")
                         ForEach(plainCategories) { category in
                             categoryCard(category)
                         }
@@ -172,13 +189,6 @@ struct TodayView: View {
                 await reload()
             }
         }
-    }
-
-    private func sectionLabel(_ title: String) -> some View {
-        Text(title.uppercased())
-            .font(DS.Typography.caption)
-            .tracking(1.5)
-            .foregroundStyle(DS.Palette.lime)
     }
 
     private func openDaySheet(for mark: QuickMarkDTO) {
@@ -198,7 +208,7 @@ struct TodayView: View {
 
     // MARK: Avoid streak card
 
-    /// Oversized lime "N days clean" readout with the best streak underneath. The header leads to the
+    /// Lime "N дней" readout with the best streak underneath. The header leads to the
     /// relapse history; "It happened" records a relapse in one tap, whatever fields the category has.
     private func avoidStreakCard(_ category: CategoryDTO) -> some View {
         let streak = viewModel.streak(forCategory: category.id)
@@ -208,44 +218,39 @@ struct TodayView: View {
                 NavigationLink {
                     RelapseHistoryView(category: category, viewModel: .live(categoryId: category.id))
                 } label: {
-                    HStack(spacing: DS.Spacing.sm) {
-                        if let icon = category.icon, !icon.isEmpty {
-                            Text(icon)
-                                .font(DS.Typography.section)
+                    HStack(spacing: DS.Spacing.md) {
+                        DSIconTile(icon: category.icon, name: category.name, colorHex: category.color)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(category.name)
+                                .font(DS.Typography.card)
+                                .foregroundStyle(DS.Palette.textPrimary)
+                            if let streak {
+                                Text("рекорд \(TodayView.formatDays(streak.bestStreak))")
+                                    .font(DS.Typography.caption)
+                                    .foregroundStyle(DS.Palette.textSecondary)
+                            }
                         }
-                        Text(category.name)
-                            .font(DS.Typography.card)
-                            .foregroundStyle(DS.Palette.textPrimary)
-                        Spacer()
+                        Spacer(minLength: DS.Spacing.sm)
+                        Text(streak.map { TodayView.formatDays($0.currentStreak) } ?? "—")
+                            .font(.system(.title, design: .rounded).weight(.bold))
+                            .monospacedDigit()
+                            .foregroundStyle(DS.Palette.lime)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
                         Image(systemName: "chevron.right")
-                            .foregroundStyle(DS.Palette.textSecondary)
+                            .font(DS.Typography.caption)
+                            .foregroundStyle(DS.Palette.textDisabled)
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(category.name): история срывов")
 
-                VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-                    Text(streak.map { TodayView.formatDays($0.currentStreak) } ?? "—")
-                        .font(DS.Typography.hero)
-                        .foregroundStyle(DS.Palette.lime)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.5)
-                    Text("clean")
-                        .font(DS.Typography.caption)
-                        .foregroundStyle(DS.Palette.textSecondary)
-                }
-                if let streak {
-                    Text("Best: \(TodayView.formatDays(streak.bestStreak))")
-                        .font(DS.Typography.caption)
-                        .foregroundStyle(DS.Palette.textSecondary)
-                }
-
                 HStack(spacing: DS.Spacing.sm) {
                     Button {
                         Task { await viewModel.recordRelapse(categoryID: category.id) }
                     } label: {
-                        pill("It happened", color: DS.Palette.danger)
+                        pill("Сорвался", color: DS.Palette.danger)
                     }
                     .buttonStyle(.plain)
                     .disabled(isBusy(relapse))
@@ -276,9 +281,11 @@ struct TodayView: View {
         Text(title)
             .font(DS.Typography.caption)
             .foregroundStyle(color)
-            .padding(.vertical, DS.Spacing.xs)
             .padding(.horizontal, DS.Spacing.md)
-            .overlay(Capsule().stroke(color.opacity(0.5), lineWidth: 1))
+            .frame(minHeight: 34)
+            .background(color.opacity(0.12), in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
     }
 
     private func isBusy(_ state: TodayViewModel.RelapseState) -> Bool {
@@ -323,10 +330,9 @@ struct TodayView: View {
         return "\(base): \(RelapseAnalysis.formatDay(recorded.entry.entryDate))"
     }
 
-    /// Streak length with the correct English day form, e.g. "1 day" / "42 days".
-    /// Mirrors the web `formatDays` so both clients read identically.
+    /// Streak length with the right Russian form: «1 день», «3 дня», «42 дня», «11 дней».
     static func formatDays(_ days: Int) -> String {
-        "\(days) \(days == 1 ? "day" : "days")"
+        DashboardFormat.days(days)
     }
 
     // MARK: Habit card
@@ -343,7 +349,7 @@ struct TodayView: View {
             TodayNumberCard(
                 category: category, field: field, summary: todaySummary(for: category),
                 hasEntries: hasEntries(category), hasPending: hasPendingEntry(category),
-                viewModel: viewModel
+                trend: viewModel.trends[category.id] ?? [], viewModel: viewModel
             ) { openDaySheet(for: category) }
         } else {
             habitCard(category)
@@ -353,25 +359,25 @@ struct TodayView: View {
     /// The whole card, its padding included, opens the day's records with the history under them (the
     /// form is the sheet's «Добавить»); the plus inside it is a button of its own and takes its taps first.
     private func habitCard(_ category: CategoryDTO) -> some View {
-        Card {
+        let isTicked = viewModel.isTicked(categoryID: category.id)
+        return Card {
             HStack(spacing: DS.Spacing.sm) {
                 HStack(spacing: DS.Spacing.md) {
-                    if let icon = category.icon, !icon.isEmpty {
-                        Text(icon)
-                            .font(DS.Typography.section)
+                    DSIconTile(icon: category.icon, name: category.name, colorHex: category.color)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(category.name)
+                            .font(DS.Typography.card)
+                            .foregroundStyle(isTicked ? DS.Palette.textSecondary : DS.Palette.textPrimary)
+                            .lineLimit(2)
+                        // A ticked box says «сделано»; its raw «true» would only crowd the name.
+                        Text(isTicked ? "сделано" : todaySummary(for: category))
+                            .font(DS.Typography.caption)
+                            .foregroundStyle(hasEntries(category) ? DS.Palette.lime : DS.Palette.textSecondary)
+                            .lineLimit(1)
                     }
-                    Text(category.name)
-                        .font(DS.Typography.card)
-                        .foregroundStyle(DS.Palette.textPrimary)
-                    Spacer()
+                    Spacer(minLength: 0)
                     if hasPendingEntry(category) {
                         PendingRowTag()
-                    }
-                    // A ticked box says «сделано» beside the plus; its raw «true» would only crowd the name.
-                    if !viewModel.isTicked(categoryID: category.id) {
-                        Text(todaySummary(for: category))
-                            .font(DS.Typography.card)
-                            .foregroundStyle(hasEntries(category) ? DS.Palette.lime : DS.Palette.textSecondary)
                     }
                 }
                 .frame(minHeight: Self.quickAddHitSize)
@@ -380,6 +386,7 @@ struct TodayView: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { openDaySheet(for: category) }
                 .accessibilityIdentifier("today.card.\(category.id)")
+                ChartJumpButton(category: category, values: viewModel.trends[category.id] ?? [])
                 quickAddButton(category)
             }
         }
@@ -407,11 +414,6 @@ struct TodayView: View {
                         .font(DS.Typography.caption)
                         .foregroundStyle(DS.Palette.lime)
                 }
-                if isTicked {
-                    Text("сделано")
-                        .font(DS.Typography.caption)
-                        .foregroundStyle(DS.Palette.lime)
-                }
                 Image(systemName: isTicked ? "checkmark.circle.fill" : "plus.circle.fill")
                     .font(.system(size: Self.quickAddIconSize))
                     .foregroundStyle(DS.Palette.lime)
@@ -436,11 +438,11 @@ struct TodayView: View {
         viewModel.waitingCategoryIDs.contains(category.id)
     }
 
-    /// Compact right-side summary: today's single value, entry count, or a dash.
+    /// The line under the name: today's single value, the total, the number of records, or that there are none.
     private func todaySummary(for category: CategoryDTO) -> String {
         let entries = viewModel.entries(forCategory: category.id)
         if entries.isEmpty {
-            return "—"
+            return "сегодня пусто"
         }
         if entries.count == 1, entries[0].values.count == 1,
            let value = entries[0].values[0].value {
@@ -453,7 +455,7 @@ struct TodayView: View {
                 return TodayQuickAdd.formatAmount(amounts.reduce(0, +))
             }
         }
-        return "\(entries.count) entries"
+        return "записей: \(entries.count)"
     }
 }
 
@@ -463,7 +465,7 @@ struct PendingRowTag: View {
     var body: some View {
         HStack(spacing: DS.Spacing.xs) {
             Image(systemName: "arrow.up.circle")
-            Text("Pending")
+            Text("ждёт")
         }
         .font(DS.Typography.caption)
         .foregroundStyle(DS.Palette.textSecondary)
@@ -526,7 +528,7 @@ struct QuickEntrySheet: View {
                 } footer: {
                     if !missingRequiredFields.isEmpty {
                         Text(
-                            "Required: "
+                            "Заполните: "
                                 + missingRequiredFields.map(\.name).joined(separator: ", ")
                         )
                         .foregroundStyle(DS.Palette.danger)
@@ -546,10 +548,10 @@ struct QuickEntrySheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Отмена") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
+                    Button("Сохранить") {
                         Task { await save() }
                     }
                     .disabled(isSaving || !missingRequiredFields.isEmpty)

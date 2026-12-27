@@ -1,3 +1,4 @@
+// [review:need-review] PHASE-03/327 — words of the screen in Russian
 // [review:need-review] PHASE-01/35-ios-category-detail
 // summary: Shared entry components — generic EntryEditView over any EntryMutating VM, and EntrySummary "field: value" line builder
 import SwiftUI
@@ -21,10 +22,10 @@ struct EntryEditView<Model: EntryMutating>: View {
         NavigationStack {
             Form {
                 if !sortedFields.isEmpty {
-                    Section("Values") {
+                    Section("Значения") {
                         ForEach(sortedFields) { field in
                             LabeledContent(field.name) {
-                                TextField("Value", text: valueBinding(fieldID: field.id))
+                                TextField("Значение", text: valueBinding(fieldID: field.id))
                                     .multilineTextAlignment(.trailing)
                                     .keyboardType(field.fieldType == .number ? .decimalPad : .default)
                             }
@@ -32,8 +33,8 @@ struct EntryEditView<Model: EntryMutating>: View {
                     }
                     .listRowBackground(DS.Palette.card)
                 }
-                Section("Notes") {
-                    TextField("Notes", text: notesBinding, axis: .vertical)
+                Section("Заметка") {
+                    TextField("Заметка", text: notesBinding, axis: .vertical)
                         .lineLimit(1...4)
                 }
                 .listRowBackground(DS.Palette.card)
@@ -45,14 +46,14 @@ struct EntryEditView<Model: EntryMutating>: View {
                 }
             }
             .dsScreenBackground()
-            .navigationTitle("Edit Entry")
+            .navigationTitle("Правка записи")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { viewModel.cancelEditing() }
+                    Button("Отмена") { viewModel.cancelEditing() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { Task { await save() } }
+                    Button("Сохранить") { Task { await save() } }
                         .disabled(isSaving)
                 }
             }

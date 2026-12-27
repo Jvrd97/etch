@@ -258,7 +258,7 @@ enum DashboardFormat {
 
     // MARK: Plurals
 
-    private static func plural(_ count: Int, one: String, few: String, many: String) -> String {
+    static func plural(_ count: Int, one: String, few: String, many: String) -> String {
         let tail = count % 100
         if (11...14).contains(tail) { return many }
         switch count % 10 {
@@ -275,7 +275,7 @@ enum DashboardFormat {
 
     // MARK: States in words
 
-    static let notConfiguredMessage = "Укажите адрес сервера в More → Settings"
+    static let notConfiguredMessage = "Укажите адрес сервера в Ещё → Настройки"
     static let loadFailedMessage = "Не удалось загрузить сводку"
     static let serverFailedMessage = "Сервер не смог собрать сводку. Попробуйте ещё раз через минуту."
     static let offlineEmptyMessage = "Нет связи с сервером. Сохранённой сводки пока нет: подключитесь и повторите."

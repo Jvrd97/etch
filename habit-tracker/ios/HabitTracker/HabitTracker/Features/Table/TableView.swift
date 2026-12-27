@@ -1,3 +1,4 @@
+// [review:need-review] PHASE-03/327 — words of the screen in Russian
 // [review:need-review] PHASE-01/32-ios-lime-tech-design-pass, PHASE-01/11-ios-read-cache, PHASE-01/208
 // summary: Table screen — Lime Tech dark restyle: contributions-style grid, lime-tinted filled cells, neon loader; offline banner atop when the window came from the read cache
 // [review:need-review] PHASE-03/310
@@ -32,7 +33,7 @@ struct TableView: View {
             }
             content
         }
-        .navigationTitle("Table")
+        .navigationTitle(MoreDestination.table.title)
         .dsScreenBackground()
         .onAppear { viewModel.showCached() }
         .task { await viewModel.appear() }
@@ -45,7 +46,7 @@ struct TableView: View {
     private var content: some View {
         switch viewModel.state {
         case .idle, .loading:
-            NeonLoader(label: "Loading")
+            NeonLoader(label: "Загружаю")
         case .failure(let message):
             DSErrorState(message: message) {
                 Task { await viewModel.load() }
@@ -77,7 +78,7 @@ struct TableView: View {
 
     private var headerRow: some View {
         GridRow {
-            Text("Day")
+            Text("День")
                 .font(DS.Typography.caption)
                 .foregroundStyle(DS.Palette.textSecondary)
                 .frame(width: Metrics.dateColumnWidth, alignment: .leading)
@@ -151,7 +152,7 @@ struct TableView: View {
                         .font(DS.Typography.caption)
                         .foregroundStyle(DS.Palette.danger)
                 }
-                Button("Load older days") {
+                Button("Показать дни раньше") {
                     Task { await viewModel.loadOlder() }
                 }
                 .buttonStyle(LimeButtonStyle(prominent: false))
@@ -195,7 +196,7 @@ struct TableCellDetailSheet: View {
                 .dsScreenBackground()
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { dismiss() }
+                        Button("Готово") { dismiss() }
                     }
                 }
         }
@@ -206,14 +207,14 @@ struct TableCellDetailSheet: View {
     private var content: some View {
         switch state {
         case .loading:
-            NeonLoader(label: "Loading")
+            NeonLoader(label: "Загружаю")
         case .failure(let message):
             Text(message)
                 .font(DS.Typography.body)
                 .foregroundStyle(DS.Palette.danger)
                 .padding()
         case .loaded(let entries) where entries.isEmpty:
-            Text("No records for \(selection.date)")
+            Text("\(DayFormat.title(of: selection.date)): записей нет")
                 .font(DS.Typography.body)
                 .foregroundStyle(DS.Palette.textSecondary)
                 .padding()
@@ -233,7 +234,7 @@ struct TableCellDetailSheet: View {
         VStack(alignment: .leading, spacing: DS.Spacing.xs) {
             ForEach(entry.values, id: \.fieldId) { value in
                 HStack {
-                    Text("Field \(value.fieldId)")
+                    Text("Поле \(value.fieldId)")
                         .foregroundStyle(DS.Palette.textSecondary)
                     Spacer()
                     Text(value.value ?? "—")
@@ -255,7 +256,7 @@ struct TableCellDetailSheet: View {
         } catch let error as APIClientError {
             state = .failure(error.userMessage)
         } catch {
-            state = .failure("Unexpected error")
+            state = .failure("Что-то пошло не так")
         }
     }
 }

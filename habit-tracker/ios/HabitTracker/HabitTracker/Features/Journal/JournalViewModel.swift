@@ -67,8 +67,8 @@ final class JournalViewModel: ObservableObject {
     @Published var draftTags = ""
     @Published var saveErrorMessage: String?
 
-    static let notConfiguredMessage = "Set the server address in Settings"
-    static let emptyContentMessage = "Write something before saving"
+    static let notConfiguredMessage = "Укажите адрес сервера: «Ещё» → «Настройки»"
+    static let emptyContentMessage = "Сначала напишите хоть что-нибудь"
 
     private let apiProvider: () -> JournalAPI?
 
@@ -114,7 +114,7 @@ final class JournalViewModel: ObservableObject {
         } catch let error as APIClientError {
             state = .failure(error.userMessage)
         } catch {
-            state = .failure("Unexpected error")
+            state = .failure("Что-то пошло не так")
         }
     }
 
@@ -167,7 +167,7 @@ final class JournalViewModel: ObservableObject {
             saveErrorMessage = error.userMessage
             return false
         } catch {
-            saveErrorMessage = "Unexpected error"
+            saveErrorMessage = "Что-то пошло не так"
             return false
         }
     }
@@ -187,7 +187,7 @@ final class JournalViewModel: ObservableObject {
             saveErrorMessage = error.userMessage
             return false
         } catch {
-            saveErrorMessage = "Unexpected error"
+            saveErrorMessage = "Что-то пошло не так"
             return false
         }
     }

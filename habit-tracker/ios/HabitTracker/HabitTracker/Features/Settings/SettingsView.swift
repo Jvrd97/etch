@@ -1,3 +1,4 @@
+// [review:need-review] PHASE-03/327 — words of the screen in Russian
 // [review:need-review] PHASE-01/32-ios-lime-tech-design-pass, PHASE-01/208, PHASE-01/214
 // summary: Settings screen — Lime Tech dark restyle: card form rows, neon status indicator, lime accents; server address + API key + connection check + Face ID lock switches
 import SwiftUI
@@ -7,7 +8,7 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section("Server") {
+            Section("Сервер") {
                 TextField("http://100.x.x.x:8000", text: $viewModel.serverAddress)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
@@ -20,7 +21,7 @@ struct SettingsView: View {
                     Task { await viewModel.checkConnection() }
                 } label: {
                     HStack {
-                        Text("Check connection")
+                        Text("Проверить связь")
                             .foregroundStyle(DS.Palette.lime)
                         Spacer()
                         statusIndicator
@@ -51,7 +52,7 @@ struct SettingsView: View {
             }
             .listRowBackground(DS.Palette.card)
         }
-        .navigationTitle("Settings")
+        .navigationTitle(MoreDestination.settings.title)
         .dsScreenBackground()
     }
 

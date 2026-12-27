@@ -1,13 +1,14 @@
 // [review:need-review] PHASE-03/304
-// summary: the small shared pieces of the dashboard — the mock-up's three colours as a local palette (DesignSystem is not touched), the card header with its aside, the honest one-line empty state, the ring (an empty one is a dashed track, not a zero), and the row of strip dots; every drawing is hidden from VoiceOver and its words are spoken by the card that owns it
+// [review:need-review] PHASE-03/327
+// summary: the small shared pieces of the dashboard — the mock-up's three colours, now the app's own tokens, the card header with its aside, the honest one-line empty state, the ring (an empty one is a dashed track, not a zero), and the row of strip dots; every drawing is hidden from VoiceOver and its words are spoken by the card that owns it
 import SwiftUI
 
-/// The owner's mock-up fixed these colours; the app's own lime in `DS.Palette` is a shade apart.
+/// The colours of the owner's mock-up; since #327 they are the app's own.
 enum DashboardPalette {
-    static let lime = Color(hex6: 0xC6FF4A)
-    static let sky = Color(hex6: 0x7FD6FF)
-    static let amber = Color(hex6: 0xFFB454)
-    static let track = Color(hex6: 0x2A2A2A)
+    static let lime = DS.Palette.lime
+    static let sky = DS.Palette.sky
+    static let amber = DS.Palette.amber
+    static let track = DS.Palette.track
     static let dotUnknown = Color.white.opacity(0.12)
     /// Fill of a small badge («без срывов») and of the nutrition tile.
     static let badgeFill = Color.white.opacity(0.08)

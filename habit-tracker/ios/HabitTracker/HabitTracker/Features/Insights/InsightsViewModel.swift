@@ -56,7 +56,7 @@ final class InsightsViewModel: ObservableObject {
     /// Error surfaced while opening a past report from history.
     @Published var openErrorMessage: String?
 
-    static let notConfiguredMessage = "Set the server address in Settings"
+    static let notConfiguredMessage = "Укажите адрес сервера: «Ещё» → «Настройки»"
     /// Backend `PREVIEW_MAX_CHARS`: how far a fresh report's content is truncated when
     /// derived into a history row locally (so it appears without a reload round trip).
     static let previewMaxChars = 200
@@ -106,7 +106,7 @@ final class InsightsViewModel: ObservableObject {
         } catch let error as APIClientError {
             historyState = .failure(error.userMessage)
         } catch {
-            historyState = .failure("Unexpected error")
+            historyState = .failure("Что-то пошло не так")
         }
     }
 
@@ -137,7 +137,7 @@ final class InsightsViewModel: ObservableObject {
             analysisState = .failure(error.userMessage)
             return false
         } catch {
-            analysisState = .failure("Unexpected error")
+            analysisState = .failure("Что-то пошло не так")
             return false
         }
     }
@@ -157,7 +157,7 @@ final class InsightsViewModel: ObservableObject {
         } catch let error as APIClientError {
             openErrorMessage = error.userMessage
         } catch {
-            openErrorMessage = "Unexpected error"
+            openErrorMessage = "Что-то пошло не так"
         }
     }
 

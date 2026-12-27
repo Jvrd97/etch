@@ -1,3 +1,4 @@
+// [review:need-review] PHASE-03/327 — words of the screen in Russian
 // [review:need-review] PHASE-03/294
 // summary: the quick entry behind the plus of a habit row that has no step — one number or text field with the keyboard up, the other fields take their defaults, the save is the form save (one key per attempt, the outbox when offline)
 import SwiftUI
@@ -60,10 +61,10 @@ struct QuickFieldSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Отмена") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { Task { await save() } }
+                    Button("Сохранить") { Task { await save() } }
                         .disabled(isSaving || normalizedAmount == nil || field == nil)
                         .accessibilityIdentifier("quickfield.save")
                 }

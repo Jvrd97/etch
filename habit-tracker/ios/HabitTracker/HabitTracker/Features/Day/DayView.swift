@@ -1,6 +1,7 @@
 // [review:need-review] PHASE-01/274
 // [review:need-review] PHASE-01/211, PHASE-03/226, PHASE-03/225, PHASE-03/231
 // summary: Day screen (replaces the #208 placeholder) — the shared offline-queue strip and the offline banner atop (with a word when the cached day is not today), a "written on the phone, waiting to send" sign on a line or notebook still in the queue, day stepper, plan sections with tap-to-cycle marks (VoiceOver names the line) and plan windows on the device's clock, category-linked fact cards (target, fact, unit; record/correct/remove), the two closing touches with the verdict, the notebook with a per-day draft and a conflict card when the server text moved, a hint that anchors are marked on the web (only when the day has anchors), re-read on return from the background, at midnight and on a time zone change; the app's own calendar is not used, days are stepped with arrows
+// [review:need-review] PHASE-03/328 — the workout of the shown date above its plan
 // [review:need-review] PHASE-03/310
 // summary: PHASE-03/310 round 2 — while a step opens a day with nothing cached, the header names that day with a small spinner
 // summary: PHASE-03/310 — the cached day is drawn before the first frame, coming back to the tab reads again only what is not recent, a failed re-read is a line under the header
@@ -9,6 +10,7 @@ import UIKit
 
 struct DayView: View {
     @StateObject private var viewModel: DayViewModel
+    @StateObject private var workout = WorkoutPlanViewModel.live()
     @Environment(\.scenePhase) private var scenePhase
 
     /// The model builds its client with `.live()`.
@@ -54,6 +56,7 @@ struct DayView: View {
             content
         }
         .navigationTitle(AppTab.day.title)
+        .navigationBarTitleDisplayMode(.inline)
         .dsScreenBackground()
         .onAppear { viewModel.showCached() }
         .task { await viewModel.appear() }
@@ -97,6 +100,7 @@ struct DayView: View {
         ScrollView {
             VStack(spacing: DS.Spacing.lg) {
                 DayHeaderCard(viewModel: viewModel, detail: detail)
+                WorkoutPlanCard(model: workout, day: detail.day.date)
                 DayPlanSection(viewModel: viewModel, detail: detail)
                 DayClosingCard(viewModel: viewModel)
                 DayNotebookCard(viewModel: viewModel)
@@ -361,7 +365,7 @@ private struct PlanFactCard: View {
             HStack {
                 TextField(placeholder, text: $input)
                     .keyboardType(.numbersAndPunctuation)
-                    .textFieldStyle(.roundedBorder)
+                    .dsField()
                     .frame(maxWidth: 120)
                 Button(correcting == nil ? "Записать" : "Сохранить") { submit(.text(input)) }
                     .buttonStyle(LimeButtonStyle()).fixedSize()
@@ -422,10 +426,10 @@ private struct DayClosingCard: View {
                 }
                 TextField("Минут работы (не измерено)", text: $viewModel.closingMinutes)
                     .keyboardType(.numberPad)
-                    .textFieldStyle(.roundedBorder)
+                    .dsField()
                 TextField("Что случилось вместо плана, что мешало", text: $viewModel.closingBody, axis: .vertical)
                     .lineLimit(3...8)
-                    .textFieldStyle(.roundedBorder)
+                    .dsField()
 
                 Button(viewModel.summary?.stage == "open" || viewModel.summary == nil
                        ? "Записать ревью 15:40" : "Обновить ревью") {

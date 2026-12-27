@@ -34,7 +34,7 @@ struct QuickMarksView: View {
     private var content: some View {
         switch viewModel.state {
         case .idle, .loading:
-            NeonLoader(label: "Loading")
+            NeonLoader(label: "Загружаю")
         case .failure(let message):
             DSErrorState(message: message) {
                 Task { await viewModel.load() }

@@ -153,7 +153,7 @@ final class CategoryDetailViewModel: ObservableObject, EntryMutating {
         } catch let error as APIClientError {
             state = .failure(error.userMessage)
         } catch {
-            state = .failure("Unexpected error")
+            state = .failure("Что-то пошло не так")
         }
     }
 
@@ -199,7 +199,7 @@ final class CategoryDetailViewModel: ObservableObject, EntryMutating {
             saveErrorMessage = error.userMessage
             return false
         } catch {
-            saveErrorMessage = "Unexpected error"
+            saveErrorMessage = "Что-то пошло не так"
             return false
         }
     }

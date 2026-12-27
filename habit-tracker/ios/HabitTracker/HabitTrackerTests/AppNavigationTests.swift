@@ -1,14 +1,15 @@
 // [review:need-review] PHASE-01/274
 // [review:need-review] PHASE-01/270
 // [review:need-review] PHASE-01/208, PHASE-03/230, PHASE-03/250
-// summary: tests for the root navigation — five tabs in mobile-web order, opening on Today, every former screen behind More; a More screen holding an unconfirmed write cannot be popped by the system (a second tap on the selected tab), every other pop and every push goes through; the block is a set of holders, so an old screen going away does not lift the hold of the new one
+// [review:need-review] PHASE-03/327
+// summary: tests for the root navigation — five tabs with the summary in the middle, opening on Today, every former screen behind More; a More screen holding an unconfirmed write cannot be popped by the system (a second tap on the selected tab), every other pop and every push goes through; the block is a set of holders, so an old screen going away does not lift the hold of the new one
 import XCTest
 @testable import HabitTracker
 
 final class AppNavigationTests: XCTestCase {
-    func testTabBarHasFiveTabsInMobileWebOrder() {
-        XCTAssertEqual(AppTab.allCases, [.today, .day, .chat, .health, .more])
-        XCTAssertEqual(AppTab.allCases.map(\.title), ["Today", "Day", "Chat", "Health", "More"])
+    func testTheSummaryStandsInTheMiddleOfFiveTabs() {
+        XCTAssertEqual(AppTab.allCases, [.today, .day, .summary, .chat, .more])
+        XCTAssertEqual(AppTab.allCases.map(\.title), ["Сегодня", "День", "Сводка", "Чат", "Ещё"])
     }
 
     func testAppOpensOnTodayWithEmptyMoreStack() {
@@ -20,7 +21,7 @@ final class AppNavigationTests: XCTestCase {
 
     func testMoreKeepsEveryScreenThatUsedToBeATab() {
         let formerTabs: [MoreDestination] = [
-            .dashboard, .categories, .table, .entries, .journal, .insights, .settings,
+            .health, .categories, .table, .entries, .journal, .insights, .settings,
         ]
 
         XCTAssertTrue(Set(formerTabs).isSubset(of: Set(MoreDestination.allCases)))
@@ -42,12 +43,12 @@ final class AppNavigationTests: XCTestCase {
 
     func testOpeningMoreScreenSelectsMoreAndPushesOnTopOfCurrentStack() {
         var navigation = AppNavigation()
-        navigation.open(.more(.dashboard))
+        navigation.open(.more(.goals))
 
         navigation.open(.more(.journal))
 
         XCTAssertEqual(navigation.selectedTab, .more)
-        XCTAssertEqual(navigation.morePath, [.dashboard, .journal])
+        XCTAssertEqual(navigation.morePath, [.goals, .journal])
     }
 
     // MARK: - A screen that must not be left unasked
@@ -73,12 +74,12 @@ final class AppNavigationTests: XCTestCase {
 
     func testAHeldMoreScreenStillAllowsPushesAndTheScreensOwnLeave() {
         var navigation = AppNavigation()
-        navigation.open(.more(.dashboard))
+        navigation.open(.more(.goals))
         let holder = UUID()
         navigation.holdMoreLeave(holder)
 
-        navigation.setMorePath([.dashboard, .journal])
-        XCTAssertEqual(navigation.morePath, [.dashboard, .journal])
+        navigation.setMorePath([.goals, .journal])
+        XCTAssertEqual(navigation.morePath, [.goals, .journal])
 
         navigation.releaseMoreLeave(holder)
         navigation.setMorePath([])

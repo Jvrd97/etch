@@ -1,4 +1,6 @@
 // [review:need-review] PHASE-01/32-ios-lime-tech-design-pass
+// [review:need-review] PHASE-03/327
+// summary: PHASE-03/327 — the owner's lime of the summary mock-up everywhere, calmer surfaces with a lit upper edge instead of a hard outline, a type ramp that follows the system text size, and four shared pieces: section header, icon tile, progress ring, tinted chip
 // summary: Lime Tech design tokens (palette, radii, spacing, typography) + shared building blocks used across all screens
 import SwiftUI
 
@@ -10,11 +12,15 @@ import SwiftUI
 enum DS {
     /// Color tokens from `docs/PHASE-01/design/design-system.md`.
     enum Palette {
-        static let background = Color(hex6: 0x090909)
-        static let surface = Color(hex6: 0x141414)
-        static let card = Color(hex6: 0x1A1A1A)
-        static let cardStroke = Color(hex6: 0x2A2A2A)
-        static let lime = Color(hex6: 0xB8FF36)
+        static let background = Color(hex6: 0x0A0A0B)
+        static let surface = Color(hex6: 0x101113)
+        static let card = Color(hex6: 0x17181A)
+        static let cardStroke = Color(hex6: 0x2A2B2E)
+        /// Unfilled part of a bar or a ring, a day without a record.
+        static let track = Color(hex6: 0x2C2D31)
+        static let lime = Color(hex6: 0xC6FF4A)
+        static let sky = Color(hex6: 0x7FD6FF)
+        static let amber = Color(hex6: 0xFFB454)
         static let green = Color(hex6: 0x69E76A)
         static let textPrimary = Color(hex6: 0xFFFFFF)
         static let textSecondary = Color(hex6: 0xA3A3A3)
@@ -29,7 +35,7 @@ enum DS {
     enum Radius {
         static let chip: CGFloat = 12
         static let control: CGFloat = 16
-        static let card: CGFloat = 22
+        static let card: CGFloat = 24
         static let sheet: CGFloat = 28
     }
 
@@ -43,13 +49,15 @@ enum DS {
         static let xxl: CGFloat = 32
     }
 
-    /// SF Pro type ramp from the design system.
+    /// SF Pro type ramp. System text styles, so every screen follows the text size set in iOS.
     enum Typography {
-        static let h1 = Font.system(size: 36, weight: .bold)
-        static let section = Font.system(size: 22, weight: .semibold)
-        static let card = Font.system(size: 18, weight: .medium)
-        static let body = Font.system(size: 16, weight: .regular)
-        static let caption = Font.system(size: 13, weight: .medium)
+        static let h1 = Font.largeTitle.weight(.bold)
+        static let section = Font.title2.weight(.semibold)
+        static let card = Font.body.weight(.semibold)
+        static let body = Font.callout
+        static let caption = Font.footnote.weight(.medium)
+        /// Number of a card: rounded digits read apart from the words around them.
+        static let number = Font.system(.title3, design: .rounded).weight(.semibold)
         /// Oversized number used on quick-entry / detail hero values.
         static let hero = Font.system(size: 56, weight: .bold, design: .rounded)
     }
@@ -115,8 +123,118 @@ struct Card<Content: View>: View {
             .clipShape(RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
-                    .stroke(DS.Palette.cardStroke, lineWidth: 1)
+                    .strokeBorder(CardEdge.gradient, lineWidth: 1)
             )
+    }
+}
+
+/// The edge of a card: lit from above and gone at the bottom, so stacked cards read as surfaces and not as boxes.
+enum CardEdge {
+    static let gradient = LinearGradient(
+        colors: [Color.white.opacity(0.10), Color.white.opacity(0.03)], startPoint: .top, endPoint: .bottom
+    )
+}
+
+// MARK: - Section header
+
+/// Title of a group of cards, with an optional quiet note on the right.
+struct DSSectionHeader: View {
+    let title: String
+    var note: String?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(DS.Palette.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: DS.Spacing.sm)
+            if let note {
+                Text(note)
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Palette.textSecondary)
+                    .monospacedDigit()
+            }
+        }
+        .padding(.top, DS.Spacing.sm)
+    }
+}
+
+// MARK: - Icon tile
+
+/// The emoji of a category on a tile of its own colour; without an emoji, the first letter of its name.
+struct DSIconTile: View {
+    let icon: String?
+    let name: String
+    var colorHex: String?
+
+    @ScaledMetric(relativeTo: .body) private var side: CGFloat = 40
+    private static let maxSide: CGFloat = 56
+    private static let tint = 0.18
+
+    private var tileColor: Color { colorHex.flatMap { Color(hex: $0) } ?? DS.Palette.lime }
+
+    var body: some View {
+        let size = min(side, Self.maxSide)
+        Text(icon.flatMap { $0.isEmpty ? nil : $0 } ?? String(name.prefix(1)).uppercased())
+            .font(.system(size: size * 0.48, weight: .semibold))
+            .foregroundStyle(tileColor)
+            .frame(width: size, height: size)
+            .background(tileColor.opacity(Self.tint), in: RoundedRectangle(cornerRadius: DS.Radius.chip, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Progress ring
+
+/// A ring from twelve o'clock with a word in the middle. The owner of the ring speaks for it.
+struct DSProgressRing: View {
+    let fraction: Double
+    let label: String
+    var side: CGFloat = 64
+    var lineWidth: CGFloat = 7
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(DS.Palette.track, lineWidth: lineWidth)
+            Circle()
+                .trim(from: 0, to: min(max(fraction, 0), 1))
+                .stroke(DS.Palette.lime, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(reduceMotion ? nil : DS.Motion.sheet, value: fraction)
+            Text(label)
+                .font(DS.Typography.number)
+                .monospacedDigit()
+                .foregroundStyle(DS.Palette.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .padding(lineWidth + 2)
+        }
+        .padding(lineWidth / 2)
+        .frame(width: side, height: side)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Chip
+
+/// A small tinted capsule: a state, a gate, a unit.
+struct DSChip: View {
+    let title: String
+    var systemImage: String?
+    var color: Color = DS.Palette.lime
+
+    var body: some View {
+        HStack(spacing: DS.Spacing.xs) {
+            if let systemImage { Image(systemName: systemImage) }
+            Text(title)
+        }
+        .font(DS.Typography.caption)
+        .foregroundStyle(color)
+        .padding(.vertical, 5)
+        .padding(.horizontal, 10)
+        .background(color.opacity(0.14), in: Capsule())
     }
 }
 
@@ -191,7 +309,7 @@ struct DSErrorState: View {
                 .font(DS.Typography.body)
                 .foregroundStyle(DS.Palette.textSecondary)
                 .multilineTextAlignment(.center)
-            Button("Retry", action: retry)
+            Button("Повторить", action: retry)
                 .buttonStyle(LimeButtonStyle())
                 .fixedSize()
         }
@@ -228,5 +346,24 @@ struct DSEmptyState: View {
         }
         .padding(DS.Spacing.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// MARK: - Text field
+
+extension View {
+    /// The box of a text field on a card: darker than the card, corners of a control, a 44 pt target.
+    func dsField() -> some View {
+        self
+            .font(DS.Typography.body)
+            .foregroundStyle(DS.Palette.textPrimary)
+            .padding(.horizontal, DS.Spacing.md)
+            .padding(.vertical, DS.Spacing.sm)
+            .frame(minHeight: 44)
+            .background(DS.Palette.surface, in: RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
+                    .strokeBorder(DS.Palette.cardStroke, lineWidth: 1)
+            )
     }
 }

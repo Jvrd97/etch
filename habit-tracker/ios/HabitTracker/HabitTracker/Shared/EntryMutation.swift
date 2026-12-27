@@ -49,7 +49,7 @@ protocol EntryMutating: AnyObject, ObservableObject {
 }
 
 extension EntryMutating {
-    static var notConfiguredMessage: String { "Set the server address in Settings" }
+    static var notConfiguredMessage: String { "Укажите адрес сервера: «Ещё» → «Настройки»" }
 
     var groupableEntries: [EntryDTO] { entries }
 
@@ -107,7 +107,7 @@ extension EntryMutating {
             saveErrorMessage = error.userMessage
             return false
         } catch {
-            saveErrorMessage = "Unexpected error"
+            saveErrorMessage = "Что-то пошло не так"
             return false
         }
     }
@@ -127,7 +127,7 @@ extension EntryMutating {
             saveErrorMessage = error.userMessage
             return false
         } catch {
-            saveErrorMessage = "Unexpected error"
+            saveErrorMessage = "Что-то пошло не так"
             return false
         }
     }

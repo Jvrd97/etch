@@ -1,3 +1,4 @@
+// [review:need-review] PHASE-03/327 — words of the screen in Russian
 // [review:need-review] PHASE-01/35-ios-category-detail, PHASE-01/208
 // summary: Categories screen — card rows navigate to category detail; leading-swipe edit, trailing-swipe delete; create/edit form + delete confirmation
 import SwiftUI
@@ -14,7 +15,7 @@ struct CategoriesView: View {
 
     var body: some View {
         content
-            .navigationTitle("Categories")
+            .navigationTitle(MoreDestination.categories.title)
             .dsScreenBackground()
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -23,7 +24,7 @@ struct CategoriesView: View {
                     } label: {
                         Image(systemName: "plus")
                     }
-                    .accessibilityLabel("Add category")
+                    .accessibilityLabel("Новая категория")
                 }
             }
         .task { await viewModel.load() }
@@ -34,17 +35,17 @@ struct CategoriesView: View {
             CategoryFormView(mode: .edit(category), viewModel: viewModel)
         }
         .confirmationDialog(
-            "Delete this category?",
+            "Удалить категорию?",
             isPresented: deletionBinding,
             titleVisibility: .visible,
             presenting: pendingDeletion
         ) { category in
-            Button("Delete \(category.name)", role: .destructive) {
+            Button("Удалить «\(category.name)»", role: .destructive) {
                 Task { await viewModel.deleteCategory(id: category.id) }
             }
-            Button("Cancel", role: .cancel) {}
+            Button("Отмена", role: .cancel) {}
         } message: { _ in
-            Text("This also deletes its fields and all recorded entries.")
+            Text("Вместе с ней исчезнут её поля и все записи.")
         }
     }
 
@@ -59,7 +60,7 @@ struct CategoriesView: View {
     private var content: some View {
         switch viewModel.state {
         case .idle, .loading:
-            NeonLoader(label: "Loading")
+            NeonLoader(label: "Загружаю")
         case .failure(let message):
             DSErrorState(message: message) {
                 Task { await viewModel.load() }
@@ -73,10 +74,10 @@ struct CategoriesView: View {
     private var categoryList: some View {
         if viewModel.categories.isEmpty {
             DSEmptyState(
-                title: "No categories yet",
+                title: "Категорий пока нет",
                 systemImage: "folder",
-                message: "Create a category to start tracking habits.",
-                action: (label: "New category", run: { isCreating = true })
+                message: "Создайте первую, чтобы отмечать привычки.",
+                action: (label: "Новая категория", run: { isCreating = true })
             )
         } else {
             List(viewModel.categories) { category in
@@ -99,7 +100,7 @@ struct CategoriesView: View {
                     Button {
                         editingCategory = category
                     } label: {
-                        Label("Edit", systemImage: "pencil")
+                        Label("Изменить", systemImage: "pencil")
                     }
                     .tint(DS.Palette.info)
                 }
@@ -107,7 +108,7 @@ struct CategoriesView: View {
                     Button(role: .destructive) {
                         pendingDeletion = category
                     } label: {
-                        Label("Delete", systemImage: "trash")
+                        Label("Удалить", systemImage: "trash")
                     }
                 }
             }
@@ -170,8 +171,8 @@ struct CategoryFormView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Category") {
-                    TextField("Name", text: $draft.name)
+                Section("Категория") {
+                    TextField("Название", text: $draft.name)
                     colorPicker
                 }
                 .listRowBackground(DS.Palette.card)
@@ -191,10 +192,10 @@ struct CategoryFormView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Отмена") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { Task { await save() } }
+                    Button("Сохранить") { Task { await save() } }
                         .disabled(isSaving)
                 }
             }
@@ -204,7 +205,7 @@ struct CategoryFormView: View {
 
     private var colorPicker: some View {
         HStack {
-            Text("Color")
+            Text("Цвет")
             Spacer()
             ForEach(Self.palette, id: \.self) { hex in
                 Circle()
@@ -219,7 +220,7 @@ struct CategoryFormView: View {
     }
 
     private var fieldsSection: some View {
-        Section("Fields") {
+        Section("Поля") {
             ForEach($draft.fields) { $field in
                 FieldEditorRow(field: $field)
             }
@@ -227,7 +228,7 @@ struct CategoryFormView: View {
             Button {
                 draft.fields.append(FieldDraft())
             } label: {
-                Label("Add field", systemImage: "plus.circle")
+                Label("Добавить поле", systemImage: "plus.circle")
             }
         }
     }
@@ -257,15 +258,15 @@ struct FieldEditorRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("Field name", text: $field.name)
-            Picker("Type", selection: $field.fieldType) {
+            TextField("Название поля", text: $field.name)
+            Picker("Тип", selection: $field.fieldType) {
                 ForEach(Self.editableTypes, id: \.rawValue) { type in
                     Text(type.rawValue.capitalized).tag(type)
                 }
             }
-            Toggle("Required", isOn: $field.isRequired)
+            Toggle("Обязательное", isOn: $field.isRequired)
             if field.fieldType == .select {
-                TextField("Options (comma-separated)", text: optionsText)
+                TextField("Варианты через запятую", text: optionsText)
             }
         }
         .padding(.vertical, 4)

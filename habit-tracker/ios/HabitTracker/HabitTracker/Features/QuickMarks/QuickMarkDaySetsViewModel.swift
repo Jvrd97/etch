@@ -45,7 +45,7 @@ final class QuickMarkDaySetsViewModel: ObservableObject {
         } catch let error as APIClientError {
             state = .failure(error.userMessage)
         } catch {
-            state = .failure("Unexpected error")
+            state = .failure("Что-то пошло не так")
         }
     }
 

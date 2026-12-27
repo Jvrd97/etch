@@ -1,4 +1,5 @@
 // [review:need-review] PHASE-01/36-ios-category-charts
+// [review:need-review] PHASE-03/327 — words in Russian, a soft fill under a single line
 // summary: Swift Charts view for the category detail screen — multi-line value chart (legend, Per day | Cumulative, 7/30/90/all periods) for number/time fields; "X of N" bar + streak badges for checklist categories; Lime Tech styling
 import SwiftUI
 import Charts
@@ -31,7 +32,7 @@ struct CategoryChartView: View {
     // MARK: - Controls
 
     private var periodPicker: some View {
-        Picker("Period", selection: $viewModel.selectedPeriod) {
+        Picker("Период", selection: $viewModel.selectedPeriod) {
             ForEach(ChartPeriod.allCases) { period in
                 Text(period.label).tag(period)
             }
@@ -40,7 +41,7 @@ struct CategoryChartView: View {
     }
 
     private var modePicker: some View {
-        Picker("Mode", selection: $viewModel.chartMode) {
+        Picker("Режим", selection: $viewModel.chartMode) {
             ForEach(ChartMode.allCases) { mode in
                 Text(mode.label).tag(mode)
             }
@@ -88,6 +89,17 @@ struct CategoryChartView: View {
             let names = viewModel.chartSeries.map(\.name)
             let colors = viewModel.chartSeries.map { Color(hex: $0.colorHex) ?? DS.Palette.lime }
             Chart(samples) { sample in
+                // One line gets a soft fill under it; several would only cover each other.
+                if names.count == 1, let color = colors.first {
+                    AreaMark(
+                        x: .value("Day", sample.date, unit: .day),
+                        y: .value("Value", sample.value)
+                    )
+                    .interpolationMethod(.monotone)
+                    .foregroundStyle(
+                        LinearGradient(colors: [color.opacity(0.28), color.opacity(0)], startPoint: .top, endPoint: .bottom)
+                    )
+                }
                 LineMark(
                     x: .value("Day", sample.date, unit: .day),
                     y: .value("Value", sample.value)
@@ -106,7 +118,7 @@ struct CategoryChartView: View {
     private var axisMarks: some AxisContent {
         AxisMarks(values: .automatic(desiredCount: 4)) { _ in
             AxisGridLine().foregroundStyle(DS.Palette.cardStroke)
-            AxisValueLabel(format: .dateTime.month(.abbreviated).day())
+            AxisValueLabel(format: .dateTime.day().month(.abbreviated).locale(Locale(identifier: "ru_RU")))
                 .foregroundStyle(DS.Palette.textSecondary)
         }
     }
@@ -171,7 +183,7 @@ struct CategoryChartView: View {
     }
 
     private var emptyChart: some View {
-        Text("No chart data yet.")
+        Text("За этот период записей нет.")
             .font(DS.Typography.caption)
             .foregroundStyle(DS.Palette.textSecondary)
             .frame(maxWidth: .infinity, minHeight: 120)

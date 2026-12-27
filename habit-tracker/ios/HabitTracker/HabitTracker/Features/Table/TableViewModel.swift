@@ -25,7 +25,7 @@ final class TableViewModel: ObservableObject {
     /// Why the last re-read of a loaded grid failed; the grid stays.
     @Published private(set) var refreshError: String?
 
-    static let notConfiguredMessage = "Set the server address in Settings"
+    static let notConfiguredMessage = "Укажите адрес сервера: «Ещё» → «Настройки»"
     /// Number of days fetched per page (initial load and each "load older" step).
     static let pageDays = 30
     /// Read-cache key for the most-recent-window table response.
@@ -144,7 +144,7 @@ final class TableViewModel: ObservableObject {
             fail(error.userMessage, showsData: showsData)
         } catch {
             guard load > loadShown else { return }
-            fail("Unexpected error", showsData: showsData)
+            fail("Что-то пошло не так", showsData: showsData)
         }
     }
 
@@ -201,7 +201,7 @@ final class TableViewModel: ObservableObject {
         } catch let error as APIClientError {
             loadOlderErrorMessage = error.userMessage
         } catch {
-            loadOlderErrorMessage = "Unexpected error"
+            loadOlderErrorMessage = "Что-то пошло не так"
         }
     }
 

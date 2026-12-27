@@ -1,3 +1,4 @@
+// [review:need-review] PHASE-03/327 — words of the screen in Russian
 // [review:need-review] PHASE-01/35-ios-category-detail, PHASE-01/208
 // summary: Entries history screen — date-sectioned list, filter menu; edit form now the shared generic EntryEditView, summary line from shared EntrySummary
 import SwiftUI
@@ -12,7 +13,7 @@ struct EntriesView: View {
 
     var body: some View {
         content
-            .navigationTitle("History")
+            .navigationTitle(MoreDestination.entries.title)
             .dsScreenBackground()
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -27,17 +28,17 @@ struct EntriesView: View {
             )
         }
         .confirmationDialog(
-            "Delete this entry?",
+            "Удалить запись?",
             isPresented: deletionBinding,
             titleVisibility: .visible,
             presenting: pendingDeletion
         ) { entry in
-            Button("Delete", role: .destructive) {
+            Button("Удалить", role: .destructive) {
                 Task { await viewModel.deleteEditEntry(id: entry.id) }
             }
-            Button("Cancel", role: .cancel) {}
+            Button("Отмена", role: .cancel) {}
         } message: { _ in
-            Text("This permanently removes the entry and its values.")
+            Text("Запись и её значения исчезнут навсегда.")
         }
     }
 
@@ -46,7 +47,7 @@ struct EntriesView: View {
             Button {
                 viewModel.selectedCategoryId = nil
             } label: {
-                Label("All categories", systemImage: viewModel.selectedCategoryId == nil ? "checkmark" : "")
+                Label("Все категории", systemImage: viewModel.selectedCategoryId == nil ? "checkmark" : "")
             }
             ForEach(viewModel.categories) { category in
                 Button {
@@ -60,7 +61,7 @@ struct EntriesView: View {
             }
         } label: {
             Image(systemName: "line.3.horizontal.decrease.circle")
-                .accessibilityLabel("Filter by category")
+                .accessibilityLabel("Выбрать категорию")
         }
     }
 
@@ -82,7 +83,7 @@ struct EntriesView: View {
     private var content: some View {
         switch viewModel.state {
         case .idle, .loading:
-            NeonLoader(label: "Loading")
+            NeonLoader(label: "Загружаю")
         case .failure(let message):
             DSErrorState(message: message) {
                 Task { await viewModel.load() }
@@ -96,9 +97,9 @@ struct EntriesView: View {
     private var entryList: some View {
         if viewModel.groupedByDate.isEmpty {
             DSEmptyState(
-                title: "No entries",
+                title: "Записей нет",
                 systemImage: "tray",
-                message: "Logged entries will appear here."
+                message: "Здесь появится всё, что вы отметите."
             )
         } else {
             List {
@@ -133,7 +134,7 @@ struct EntriesView: View {
             Button(role: .destructive) {
                 pendingDeletion = entry
             } label: {
-                Label("Delete", systemImage: "trash")
+                Label("Удалить", systemImage: "trash")
             }
         }
     }

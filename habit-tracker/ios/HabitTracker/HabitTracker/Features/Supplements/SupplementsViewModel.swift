@@ -166,7 +166,7 @@ final class SupplementsViewModel: ObservableObject {
         } catch let error as APIClientError {
             fail(error.userMessage, showsData: showsData)
         } catch {
-            fail("Unexpected error", showsData: showsData)
+            fail("Что-то пошло не так", showsData: showsData)
         }
         await flushing.value
     }
