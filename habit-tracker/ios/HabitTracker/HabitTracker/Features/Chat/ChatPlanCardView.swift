@@ -1,5 +1,5 @@
-// [review:need-review] PHASE-01/212, PHASE-03/230, PHASE-03/250
-// summary: the card under an assistant message that proposed a plan — a toggle per proposed operation (doubtful rows unticked), apply and dismiss, and after the apply the count of what was written
+// [review:need-review] PHASE-01/212, PHASE-03/230, PHASE-03/250, PHASE-03/329
+// summary: the card under an assistant message that proposed a plan — a toggle per proposed operation (doubtful rows unticked), apply and dismiss, and after the apply the count of what was written; the day in words
 import SwiftUI
 
 struct ChatPlanCardView: View {
@@ -8,6 +8,10 @@ struct ChatPlanCardView: View {
 
     private static let unsure = "Модель не уверена"
 
+    static func title(of plan: ChatPlanDTO, today: String = DeviceDay.today()) -> String {
+        "Предложение чата · \(ValueText.day(plan.entryDate, today: today))"
+    }
+
     private var isProposed: Bool { plan.status == ChatPlanDTO.proposedStatus }
     private var isBusy: Bool { viewModel.planBusy.contains(plan.id) }
     private var canApply: Bool { isProposed && !isBusy && viewModel.planDrafts[plan.id]?.isEmpty == false }
@@ -15,7 +19,7 @@ struct ChatPlanCardView: View {
     var body: some View {
         Card {
             VStack(alignment: .leading, spacing: DS.Spacing.md) {
-                Text("Предложение чата · \(plan.entryDate)")
+                Text(Self.title(of: plan))
                     .font(DS.Typography.card)
                     .foregroundStyle(DS.Palette.textPrimary)
                 if isProposed {

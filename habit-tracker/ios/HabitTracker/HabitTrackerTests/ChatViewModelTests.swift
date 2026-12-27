@@ -1,6 +1,6 @@
 // [review:need-review] PHASE-01/212, PHASE-03/230, PHASE-03/329
 // summary: tests for the chat view model on a scripted API — opening (latest, new, named, retry of the same one), a streamed turn folded into the live bubble, refusals, cancelling, late events of an older turn or conversation, a stuck dialogue, guarded deletion from history with a notice tied to its conversation, and plan ticks, apply and dismiss
-// summary: PHASE-03/329 — Stop, a question that comes back to the field, "Повторить" without a second bubble, an answer that outlives the screen but not its model, ready questions, dictation into the draft
+// summary: PHASE-03/329 — Stop, a question that comes back to the field, "Повторить" without a second bubble, an answer that outlives the screen but not its model, ready questions, dictation into the draft; the scripted API can hold a read back, the delays of the model are cut to milliseconds; days in words on the plan card and in the history
 import XCTest
 @testable import HabitTracker
 
@@ -18,6 +18,8 @@ final class MockChatAPI: ChatAPI {
     var holdTurnOpen = false
     var createFailure: Error?
     var detailFailures: [Int: Error] = [:]
+    /// Runs inside `fetchConversation`, before it answers: lets a test hold a read back.
+    var onRead: (@MainActor () async -> Void)?
     /// Runs inside `resetConversation`, before it answers: lets a test act mid-request.
     var onReset: (@MainActor () async -> Void)?
     var resetFailure: Error?
@@ -32,6 +34,7 @@ final class MockChatAPI: ChatAPI {
     private(set) var appliedSelections: [ChatPlanSelectionDTO] = []
     private(set) var dismissedPlans: [Int] = []
     private(set) var turnTerminated = false
+    private(set) var readCount = 0
 
     func fetchConversations(limit: Int) async throws -> [ChatConversationDTO] {
         try conversationsResult.get()
@@ -44,6 +47,8 @@ final class MockChatAPI: ChatAPI {
     }
 
     func fetchConversation(id: Int) async throws -> ChatConversationDetailDTO {
+        readCount += 1
+        await onRead?()
         if let failure = detailFailures[id] { throw failure }
         return ChatConversationDetailDTO(id: id, messages: details[id] ?? [])
     }
@@ -154,11 +159,13 @@ enum ChatTestData {
 }
 
 extension ChatViewModel {
+    static let testSettleDelays: [Duration] = [.milliseconds(10), .milliseconds(20)]
+
     /// A model over a scripted API, with a faked microphone and a server that settles at once.
     convenience init(api: ChatAPI, speech: FakeSpeech) {
         self.init(
             apiProvider: { api }, dictation: Dictation(speech: speech),
-            settleDelays: [.milliseconds(10), .milliseconds(20)]
+            settleDelays: Self.testSettleDelays, stuckDelay: .milliseconds(10)
         )
     }
 }
@@ -763,5 +770,16 @@ final class ChatViewModelTests: XCTestCase {
 
         XCTAssertTrue(viewModel.planNotices[9]?.contains(ChatViewModel.planRefreshFailedText) == true)
         XCTAssertEqual(viewModel.plans[9]?.status, ChatPlanDTO.proposedStatus, "the card is unchanged")
+    }
+
+    // MARK: - Dates
+
+    func testDatesReadAsAPersonSaysThem() {
+        let plan = ChatTestData.plan(id: 9)
+        let talk = ChatTestData.conversation(id: 4, messageCount: 3)
+
+        XCTAssertEqual(ChatPlanCardView.title(of: plan, today: "2026-12-27"), "Предложение чата · 25 окт, вс")
+        XCTAssertEqual(ChatHistoryView.caption(of: talk, today: "2026-12-27"), "25 окт, вс · сообщений: 3")
+        XCTAssertEqual(ChatHistoryView.caption(of: talk, today: "2027-01-02"), "25 окт 2026 · сообщений: 3")
     }
 }

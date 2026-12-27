@@ -1,5 +1,5 @@
 // [review:need-review] PHASE-03/329
-// summary: tests for the pure parts of the voice layer — joining phrases, words kept when the recognizer starts over, the loudness scale and its bars, and the vocabulary taken from the cached categories
+// summary: tests for the pure parts of the voice layer — joining phrases, words kept when the recognizer starts over and not doubled when it rewrites them (numbers as digits, words written together), a number said in words and not lost before an unsignalled new phrase, the loudness scale and its bars, and the vocabulary taken from the cached categories
 import AVFoundation
 import XCTest
 @testable import HabitTracker
@@ -60,6 +60,72 @@ final class VoiceTextTests: XCTestCase {
         transcript.hear("Съел борщ.", endsUtterance: true)
         transcript.hear("Съел борщ. И котлету.", endsUtterance: true)
         XCTAssertEqual(transcript.text, "Съел борщ. И котлету.")
+    }
+
+    private func heardAfterClosed(_ closed: String, _ next: [String]) -> String {
+        var transcript = SpeechTranscript()
+        transcript.hear(closed, endsUtterance: true)
+        for phrase in next { transcript.hear(phrase) }
+        return transcript.text
+    }
+
+    func testNumbersRewrittenAsDigitsAreNotSaidTwice() {
+        for (words, digits) in [
+            ("двадцать пять отжиманий", "25 отжиманий"),
+            ("Сто двадцать пять", "125 приседаний"),
+            ("две тысячи пятьсот шагов", "2500 шагов и сон"),
+            ("две тысячи пятьсот шагов", "2 500 шагов"),
+            ("около двадцати минут", "около 20 минут бега"),
+            ("трёх подходов", "3 подходов"),
+            ("прошёл пять тысяч шагов", "Прошел 5 тысяч шагов"),
+            ("пять тысяч двести", "5200"),
+            ("съел один, два, три", "Съел 1, 2, 3 и ещё"),
+        ] {
+            XCTAssertEqual(heardAfterClosed(words, [digits]), digits)
+        }
+        XCTAssertEqual(heard(["двадцать пять", "25", "25 отжиманий"]), "25 отжиманий")
+        XCTAssertEqual(heardAfterClosed("двадцать", ["двадцать пять отжиманий"]), "двадцать пять отжиманий")
+    }
+
+    func testWordsWrittenTogetherAreNotSaidTwice() {
+        XCTAssertEqual(heard(["пол часа", "полчаса", "полчаса бега"]), "полчаса бега")
+        XCTAssertEqual(heardAfterClosed("Не смотря", ["несмотря на дождь"]), "несмотря на дождь")
+        XCTAssertEqual(heardAfterClosed("Он", ["Она пришла"]), "Он Она пришла")
+    }
+
+    func testDifferentNumbersAreDifferentWords() {
+        XCTAssertEqual(heardAfterClosed("двадцать пять отжиманий", ["20 отжиманий"]), "двадцать пять отжиманий 20 отжиманий")
+        XCTAssertEqual(heardAfterClosed("пять", ["пятнадцать минут"]), "пять пятнадцать минут")
+    }
+
+    func testAPhraseWithTheSameFirstWordNeverErasesTheClosedOne() {
+        for next in ["Съел котлету и", "Съел котлету", "Съел борщевик", "Съел", "Съел и борщ, и котлету"] {
+            XCTAssertEqual(heardAfterClosed("Съел борщ.", [next]), "Съел борщ. \(next)")
+        }
+    }
+
+    func testAPhraseThatStartsOverWithTheSameWordKeepsTheWordsBefore() {
+        XCTAssertEqual(
+            heard(["Съел борщ и котлету", "Съел", "Съел суп"]), "Съел борщ и котлету Съел суп"
+        )
+    }
+
+    func testANumberInWordsIsNotLostWhenTheNextPhraseBeginsWithoutASignal() {
+        for (number, next) in [
+            ("сто двадцать пять", ["Отжался"]),
+            ("двадцать пять", ["Потом", "Потом съел", "Потом съел борщ"]),
+            ("две тысячи пятьсот", ["Шагов"]),
+        ] {
+            XCTAssertEqual(heard([number] + next), "\(number) \(next.last ?? "")")
+        }
+    }
+
+    func testANumberThatGrowsIntoDigitsIsNotSaidTwice() {
+        for (words, digits) in [
+            ("сто двадцать", "125"), ("две тысячи", "2500"), ("две тысячи пятьсот", "2520"), ("сто двадцать пять", "125 приседаний"),
+        ] {
+            XCTAssertEqual(heard([words, digits]), digits)
+        }
     }
 
     func testAnEmptyResultErasesNothing() {

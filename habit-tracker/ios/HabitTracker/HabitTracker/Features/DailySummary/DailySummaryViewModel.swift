@@ -1,6 +1,6 @@
 // [review:need-review] PHASE-01/213, PHASE-03/227, PHASE-03/230, PHASE-03/250, PHASE-03/329
-// summary: day-summary flow state — dictation into an editable text (stopped by a call, a route change or the background), the day being told (today by default, a new Idempotency-Key per day), a cancellable draft, per-row opt-in (doubtful rows start off), the day's journal text (append/create by default, replace only on request), one idempotent apply per plan whose plan is frozen after an unanswered write (only a 400/422 proves nothing was written, a 401 changes nothing either way, a 409 ends the write as already applied); the day moved away from a plan drops the plan; closing the sheet over an unconfirmed write asks first; nothing reaches the server except the draft request until the person confirms; DailySummaryRetainer hands a model with an unconfirmed write to the next visit of the More screen (it adopts the model the screen shows and lets it go after an ordinary exit); `mayHaveChangedTheDay` remembers that a write left the model, for whoever must read the day again
-// summary: PHASE-03/329 — the microphone lives in the shared `Dictation`; this model owns the text it lands in, and every message is in Russian
+// summary: day-summary flow state — dictation into an editable text (stopped by a call, a route change or the background), the day being told (today by default, a new Idempotency-Key per day), a cancellable draft, per-row opt-in (doubtful rows start off), the day's journal text (append/create by default, replace only on request), one idempotent apply per plan whose plan is frozen after an unanswered write (only a 400/422 proves nothing was written, a 401 changes nothing either way, a 409 ends the write as already applied); the day moved away from a plan drops the plan; closing the sheet over an unconfirmed write asks first; nothing reaches the server except the draft request until the person confirms; DailySummaryRetainer hands an unfinished story to the next visit (it adopts the model the screen shows and lets it go when there is nothing to lose); `mayHaveChangedTheDay` remembers that a write left the model, for whoever must read the day again
+// summary: PHASE-03/329 — the microphone lives in the shared `Dictation`; this model owns the text it lands in, and every message is in Russian; a story told and not written yet waits in `UnfinishedDays`, one list per process, so the Face ID lock takes neither the words nor the key of an unanswered write; when Settings name another server the words and their day stay, the plan, its key and the names of categories go; a story of an earlier day that comes back says so and can be set aside for today's
 import Combine
 import Foundation
 
@@ -47,6 +47,9 @@ final class DailySummaryViewModel: ObservableObject {
     /// exactly as it was sent until a retry under the same key is answered.
     @Published private(set) var applyIsUnconfirmed = false
 
+    /// The story was told on an earlier visit and handed to this one.
+    @Published private var isLeftover = false
+
     /// A write left this model at least once, whatever came back, and a reset does not forget it:
     /// the day may hold something new. A sheet closed without it changed nothing and owes nobody a re-read.
     private(set) var mayHaveChangedTheDay = false
@@ -54,9 +57,13 @@ final class DailySummaryViewModel: ObservableObject {
     let dictation: Dictation
 
     private let apiProvider: () -> DailySummaryAPI?
+    private let server: () -> String
+    /// The server the plan, the key of its write and the names of categories belong to.
+    private var planServer: String
     private let dateFormatter: DateFormatter
     private let now: () -> Date
-    private let onApplied: () -> Void
+    /// The screen that shows the model now: a story kept through the lock comes back on another one.
+    var onApplied: () -> Void
     private var applyKey = UUID().uuidString
     private var draftTask: Task<Void, Never>?
     private var dictationChanges: AnyCancellable?
@@ -66,9 +73,12 @@ final class DailySummaryViewModel: ObservableObject {
         dictation: Dictation,
         timeZone: TimeZone = .current,
         now: @escaping () -> Date = Date.init,
+        server: @escaping () -> String = { ServerScopedCacheStore.storedServer() },
         onApplied: @escaping () -> Void = {}
     ) {
         self.apiProvider = apiProvider
+        self.server = server
+        self.planServer = server()
         self.dictation = dictation
         self.now = now
         self.onApplied = onApplied
@@ -125,6 +135,7 @@ final class DailySummaryViewModel: ObservableObject {
     private func setEntryDate(_ date: String) {
         guard canChangeDay, date != entryDate, date <= today else { return }
         entryDate = date
+        isLeftover = false
         applyKey = UUID().uuidString
         // A plan (or the failure of its draft) belongs to one day; under another it would write what
         // nobody confirmed there.
@@ -140,6 +151,51 @@ final class DailySummaryViewModel: ObservableObject {
         journalReplace = false
     }
 
+    // MARK: - A story of an earlier day
+
+    /// Said over a story that came back and is not about today: otherwise it reads as today's.
+    var leftoverLine: String? {
+        guard isLeftover, !isToday, isUnfinished else { return nil }
+        return "Незаконченный рассказ за \(DayFormat.title(of: entryDate).prefix { $0 != "," })"
+    }
+
+    fileprivate func comesBack() {
+        if !isLeftover { isLeftover = true }
+    }
+
+    /// The words of `story` and their day; the plan is made again from them.
+    fileprivate func take(_ story: DailySummaryViewModel) {
+        transcript = story.transcript
+        entryDate = story.entryDate
+    }
+
+    // MARK: - Another server in Settings
+
+    static let serverChangedText = "В Настройках другой сервер. Текст на месте, разберите день заново."
+
+    /// A plan holds the numbers of categories of the server that made it. When Settings name another one it
+    /// goes, with the key of its write; the words and their day are the person's and stay.
+    func followServer() {
+        let current = server()
+        guard current != planServer else { return }
+        planServer = current
+        categories = []
+        // A day already written stays written, there is nothing to send.
+        guard !applyState.isWritten else { return }
+        let hadPlan = plan != nil || draftState == .loading
+        cancelDraft()
+        dropPlan()
+        applyIsUnconfirmed = false
+        applyKey = UUID().uuidString
+        if hadPlan { draftState = .failure(Self.serverChangedText) }
+    }
+
+    /// Whether an answer of `asked` may still be used here.
+    private func isStill(at asked: String) -> Bool {
+        followServer()
+        return asked == planServer
+    }
+
     // MARK: - Draft
 
     var canGenerate: Bool {
@@ -149,6 +205,7 @@ final class DailySummaryViewModel: ObservableObject {
     }
 
     func generate() async {
+        followServer()
         guard canGenerate else { return }
         // Loading from the first tap: a second tap or an apply during the wait for the last phrase
         // must find the screen busy, and cancel must reach this wait too.
@@ -160,7 +217,7 @@ final class DailySummaryViewModel: ObservableObject {
         }
         draftTask = task
         await task.value
-        draftTask = nil
+        if draftTask == task { draftTask = nil }
     }
 
     /// Gives up on the draft in flight. The text stays, and so does the plan that was on screen.
@@ -173,11 +230,13 @@ final class DailySummaryViewModel: ObservableObject {
     }
 
     private func runDraft(previous: DraftState) async {
+        let asked = planServer
         // A half-said sentence is not a day: finish listening, and let the last phrase land first.
         if dictation.isListening {
             dictation.stop()
         }
         await dictation.finished()
+        guard isStill(at: asked) else { return }
         let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !Task.isCancelled, !text.isEmpty else { return restore(previous) }
         guard let api = apiProvider() else {
@@ -189,6 +248,7 @@ final class DailySummaryViewModel: ObservableObject {
                 DailySummaryDraftRequestDTO(transcript: text, entryDate: entryDate)
             )
             try Task.checkCancellation()
+            guard isStill(at: asked) else { return }
             applyState = .idle
             metricEnabled = plan.metrics.map(\.isTickedByDefault)
             checkEnabled = plan.checklist.map(\.isTickedByDefault)
@@ -198,6 +258,7 @@ final class DailySummaryViewModel: ObservableObject {
             journalReplace = false
             draftState = .done(plan)
         } catch {
+            guard isStill(at: asked) else { return }
             if Self.isCancellation(error) {
                 restore(previous)
             } else {
@@ -293,12 +354,16 @@ final class DailySummaryViewModel: ObservableObject {
 
     /// The catalogue only names things; a failure leaves ids on screen and does not stop the day.
     func loadCategories() async {
-        categories = (try? await apiProvider()?.fetchCategories()) ?? categories
+        followServer()
+        let asked = planServer
+        guard let loaded = try? await apiProvider()?.fetchCategories(), asked == planServer else { return }
+        categories = loaded
     }
 
     // MARK: - Apply
 
     func apply() async {
+        followServer()
         guard canApply, let plan else { return }
         guard let api = apiProvider() else {
             applyState = .failure(Self.notConfiguredMessage)
@@ -312,12 +377,16 @@ final class DailySummaryViewModel: ObservableObject {
         )
         applyState = .applying
         mayHaveChangedTheDay = true
+        let key = applyKey
         do {
-            _ = try await api.applyDailySummary(request, idempotencyKey: applyKey)
+            _ = try await api.applyDailySummary(request, idempotencyKey: key)
+            // Another key: this write was of a server the person has left, and says nothing about the story now.
+            guard key == applyKey else { return }
             applyIsUnconfirmed = false
             applyState = .applied
             onApplied()
         } catch {
+            guard key == applyKey else { return }
             // The key was already applied: the day holds the plan, and a retry would meet the same 409.
             if case .unexpectedStatus(409)? = error as? APIClientError {
                 applyIsUnconfirmed = false
@@ -334,6 +403,14 @@ final class DailySummaryViewModel: ObservableObject {
         applyIsUnconfirmed || applyState == .applying
     }
 
+    /// Something would be lost with this model: words nobody has written down yet, or the key of a write
+    /// nobody has answered.
+    var isUnfinished: Bool {
+        if closeNeedsConfirmation { return true }
+        guard !applyState.isWritten else { return false }
+        return dictation.isLive || !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     /// Back to an empty screen for the next day's retelling.
     func reset() {
         dictation.commitNow()
@@ -348,6 +425,7 @@ final class DailySummaryViewModel: ObservableObject {
         journalEnabled = true
         journalReplace = false
         entryDate = today
+        isLeftover = false
         applyKey = UUID().uuidString
     }
 
@@ -407,38 +485,66 @@ final class DailySummaryViewModel: ObservableObject {
     }
 }
 
-/// Keeps the model of the More screen alive when the system pops the screen without asking (a second
-/// tap on the selected tab): a model that holds a write nobody answered is handed to the next visit,
-/// so the idempotency key survives. Only the model the screen really shows is kept — the screen adopts
-/// it when it appears — and it is let go after an ordinary exit; the person's own leave calls `release()`.
+/// Stories told and not written yet: one list per process, because the Face ID lock takes the tab bar away
+/// with every screen in it. Memory only: what the person says about the day is not written to the phone's disk.
+@MainActor
+final class UnfinishedDays {
+    static let shared = UnfinishedDays()
+
+    /// The one shown last is at the end. Models with nothing to lose may stand here while they are on screen.
+    fileprivate var models: [DailySummaryViewModel] = []
+}
+
+/// Gives a screen its model: the unfinished story if there is one, otherwise a new one. A story outlives
+/// the screen when the system takes it away without asking (a second tap on the selected tab, the Face ID
+/// lock) and when the person closes it. Only the model a screen really shows is kept — the screen adopts it
+/// when it appears; leaving an unanswered write behind on purpose calls `release(_:)`.
 @MainActor
 final class DailySummaryRetainer {
+    private let unfinished: UnfinishedDays
     private let make: @MainActor () -> DailySummaryViewModel
-    private var held: DailySummaryViewModel?
 
-    init(make: @escaping @MainActor () -> DailySummaryViewModel = { .live() }) {
+    init(
+        unfinished: UnfinishedDays? = nil, make: @escaping @MainActor () -> DailySummaryViewModel = { .live() }
+    ) {
+        self.unfinished = unfinished ?? .shared
         self.make = make
     }
 
-    /// The model for a visit: the one with the unanswered write if there is one, otherwise a new one.
     /// Nothing is stored here, so a model that is asked for and never shown is not mistaken for the shown one.
     func model() -> DailySummaryViewModel {
-        if let held, held.closeNeedsConfirmation { return held }
-        held = nil
-        return make()
+        unfinished.models.forEach { $0.followServer() }
+        guard let kept = unfinished.models.last(where: \.isUnfinished) else { return make() }
+        kept.comesBack()
+        return kept
     }
 
     /// The screen shows `model`: it is the one to keep if the screen is taken away.
     func adopt(_ model: DailySummaryViewModel) {
-        held = model
+        unfinished.models.removeAll { $0 === model || !$0.isUnfinished }
+        unfinished.models.append(model)
     }
 
-    /// The screen went away. A model with nothing to lose goes with it; one with an unanswered write waits for the next visit.
+    /// The screen went away. A model with nothing to lose goes with it.
     func screenLeft(_ model: DailySummaryViewModel) {
-        if held === model, !model.closeNeedsConfirmation { held = nil }
+        if !model.isUnfinished { release(model) }
     }
 
-    func release() {
-        held = nil
+    /// The person tells about today instead: the earlier story keeps its words and its day, and comes back
+    /// once today's is written. A write nobody has answered stays on screen.
+    func setAside(_ model: DailySummaryViewModel) {
+        guard model.canChangeDay else { return }
+        model.dictation.commitNow()
+        if model.isUnfinished {
+            let earlier = make()
+            earlier.take(model)
+            unfinished.models.removeAll { $0 === model }
+            unfinished.models += [earlier, model]
+        }
+        model.reset()
+    }
+
+    func release(_ model: DailySummaryViewModel) {
+        unfinished.models.removeAll { $0 === model }
     }
 }

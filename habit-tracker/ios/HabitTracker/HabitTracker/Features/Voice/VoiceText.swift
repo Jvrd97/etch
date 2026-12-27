@@ -1,5 +1,5 @@
 // [review:need-review] PHASE-03/329
-// summary: how dictated words become text — joining a phrase to what is already written, the words heard across several recognition chunks (a chunk that starts over never erases the one before it), and the live text with the forming part dimmed
+// summary: how dictated words become text — joining a phrase to what is already written, the words heard across several recognition chunks (a phrase replaces the one before it only when it surely says the same: in doubt both stay, and a number counts as the words it was said in), and the live text with the forming part dimmed
 import SwiftUI
 
 enum VoiceText {
@@ -49,12 +49,30 @@ struct SpeechTranscript: Equatable {
         utteranceEnded = false
     }
 
+    /// Whether `phrase` is a new one, to be written after the words before, not a better version of them.
+    /// Words said and lost are worse than words written twice, so in doubt it is a new one.
     private func startsOver(_ phrase: String) -> Bool {
         let old = Self.words(forming)
         let new = Self.words(phrase)
-        guard let first = old.first else { return false }
-        if utteranceEnded { return new.count < old.count || new.first != first }
-        return old.count >= Self.shortestLostPhrase && new.count * 2 <= old.count && new.first != first
+        let oldNumbers = SpokenNumbers.digits(in: old)
+        let newNumbers = SpokenNumbers.digits(in: new)
+        if Self.begins(new, with: old) || Self.begins(newNumbers, with: oldNumbers) { return false }
+        // A number is one word in digits, however many were said. When the phrases begin apart, the words said
+        // are counted: "сто двадцать пять" is three of them, and "Отжался" is not a better version of it.
+        let beginsAlike = oldNumbers.first == newNumbers.first
+            || SpokenNumbers.grows(oldNumbers.first, into: newNumbers.first)
+        let (was, now) = beginsAlike ? (oldNumbers.count, newNumbers.count) : (old.count, new.count)
+        // Not closed, yet half of the words are gone: the recognizer began again without saying so.
+        let lostHalf = was >= Self.shortestLostPhrase && now * 2 <= was
+        return utteranceEnded || lostHalf
+    }
+
+    /// Whether `new` begins with every word of `old`, however they are split: "пол часа" is "полчаса".
+    private static func begins(_ new: [String], with old: [String]) -> Bool {
+        let said = old.joined()
+        var heard = ""
+        for word in new where heard.count < said.count { heard += word }
+        return heard == said
     }
 
     private static func words(_ phrase: String) -> [String] {
