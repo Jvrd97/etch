@@ -130,10 +130,21 @@ class FakeBackend:
                     title=body["title"],
                     exercises=exercises,
                 )
+            case ("PUT", ["training", "plan", on, "progress"]):
+                if self.plan is None:
+                    return 404, {"detail": "нет плана"}
+                exercises, done = self.plan["exercises"], body["done_sets"]
+                if len(done) != len(exercises):
+                    return 422, {"detail": "не та длина"}
+                self.plan["exercises"] = [
+                    {**one, "done_sets": count}
+                    for one, count in zip(exercises, done, strict=True)
+                ]
+                return 200, {**self.plan, "date": on}
             case ("POST", ["training", "plan", on, "status"]):
                 if self.plan is None:
                     return 404, {"detail": "нет плана"}
-                return 200, payloads.workout_plan(date=on, status=body["status"])
+                return 200, {**self.plan, "date": on, "status": body["status"]}
         return 404, {"detail": f"no such route in the fake: {path}"}
 
     def _record(self, mark_id: str, key: str) -> tuple[int, Any]:

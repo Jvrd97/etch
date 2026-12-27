@@ -37,6 +37,8 @@ from app.views import (
 
 # A month of every listed metric stays under what Claude Code takes in one answer.
 MAX_HEALTH_DAYS = 31
+# Of one exercise, in the contract of the training plan.
+MAX_SETS = 10
 # The vocabulary of the backend for a mark somebody else than a screen made.
 MARK_SOURCE = "agent"
 WORKOUT_SOURCE = "mcp"
@@ -49,7 +51,8 @@ Etch — личный трекер владельца: план дня, прив
 
 Пиши только то, о чём попросил человек. Для etch_mark_habit придумай новый UUID \
 на каждое нажатие и повтори тот же, если ответа не было. Отменить можно только \
-последнюю отметку, сделанную отсюда; удаления нет.
+последнюю отметку, сделанную отсюда; удаления нет. Закрывая тренировку, узнай, \
+сколько подходов сделано; не додумывай.
 
 Дневник, заметки, добавки с дозами и тексты жалоб сервис не отдаёт: \
 «[доза скрыта]» и null вместо числа — это нарочно, а не ошибка."""
@@ -80,6 +83,14 @@ NOT_THE_LAST = (
     "Остальное человек отменяет в самом Etch."
 )
 
+HOW_MANY_SETS = (
+    "Тренировка не закрыта. Спроси человека, сколько подходов он сделал, и передай "
+    "done_sets — по числу на каждое упражнение плана, в его порядке, — или "
+    "all_as_planned=true, если сделано всё. Не сделано ничего — это skipped."
+)
+SETS_ARE_FOR_DONE = "done_sets и all_as_planned передают только вместе со status=done."
+NO_WORKOUT = "В Etch нет плана тренировки на этот день."
+
 DateArg = Annotated[Day, Field(description="День, YYYY-MM-DD")]
 PositiveFinite = Annotated[float, Field(gt=0, allow_inf_nan=False)]
 
@@ -96,7 +107,7 @@ class ExerciseIn(BaseModel):
         ),
     ]
     pattern: Literal["pull", "push", "legs", "core", "run", "cardio"]
-    sets: Annotated[int, Field(ge=1, le=10)]
+    sets: Annotated[int, Field(ge=1, le=MAX_SETS)]
     reps: Annotated[
         str, Field(min_length=1, max_length=40, description="«6-8», «30 сек», «20 мин»")
     ]
@@ -384,26 +395,66 @@ def _register_workouts(server: MCPServer, backend: Backend, journal: Journal) ->
                     "source": WORKOUT_SOURCE,
                     "exercises": [one.model_dump() for one in exercises],
                 },
-                errors={
-                    422: "Etch не принял план: упражнение сегодня закрыто или "
-                    "неизвестно. Сверься с allowed_exercises в etch_workout_get."
-                },
+                shown=HTTPStatus.UNPROCESSABLE_ENTITY,
             )
             return read(WorkoutPlan, reply.data)
 
     @server.tool(
         title="Состояние тренировки",
-        description="Принять план тренировки, отметить его выполненным или пропущенным.",
+        description=(
+            "Принять план тренировки (accepted), закрыть её (done) или пропустить "
+            "(skipped). Для done скажи, сколько подходов сделано: done_sets или "
+            "all_as_planned. Уже отмеченные подходы видны в etch_workout_get."
+        ),
         annotations=REPLACES,
     )
     async def etch_workout_status(
-        date: DateArg, status: Literal["accepted", "done", "skipped"]
+        date: DateArg,
+        status: Literal["accepted", "done", "skipped"],
+        done_sets: Annotated[
+            list[Annotated[int, Field(ge=0, le=MAX_SETS)]],
+            Field(
+                description="Сделано подходов: по числу на упражнение, в порядке плана"
+            ),
+        ]
+        | None = None,
+        all_as_planned: Annotated[
+            bool, Field(description="Сделаны все подходы плана; вместо done_sets")
+        ] = False,
     ) -> WorkoutPlan:
+        path = f"/training/plan/{date.isoformat()}"
+        if status == "done":
+            # `done` counts the sets marked by then. Without them the workout
+            # would be stored empty and the week would not grow.
+            is_said_once = (done_sets is None) == all_as_planned
+            is_nothing_done = done_sets is not None and not any(done_sets)
+            if not is_said_once or is_nothing_done:
+                raise ToolError(HOW_MANY_SETS)
+            if all_as_planned:
+                plan = read(WorkoutView, await backend.get(path)).plan
+                if plan is None:
+                    raise ToolError(NO_WORKOUT)
+                done_sets = [one.sets for one in plan.exercises]
+        elif done_sets is not None or all_as_planned:
+            raise ToolError(SETS_ARE_FOR_DONE)
+
         async with journal.writing("etch_workout_status", on=date):
+            if done_sets is not None:
+                await backend.send(
+                    "PUT",
+                    f"{path}/progress",
+                    body={"done_sets": done_sets},
+                    errors={
+                        404: NO_WORKOUT,
+                        422: "Etch не принял подходы, тренировка не закрыта: нужно по "
+                        "числу на каждое упражнение плана, не больше запланированного.",
+                    },
+                )
             reply = await backend.send(
                 "POST",
-                f"/training/plan/{date.isoformat()}/status",
+                f"{path}/status",
                 body={"status": status},
-                errors={404: "В Etch нет плана тренировки на этот день."},
+                errors={404: NO_WORKOUT},
+                shown=HTTPStatus.UNPROCESSABLE_ENTITY,
             )
             return read(WorkoutPlan, reply.data)

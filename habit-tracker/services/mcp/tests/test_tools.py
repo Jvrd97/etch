@@ -76,8 +76,14 @@ WRITES: dict[str, dict[str, Any]] = {
         "minutes": 30,
         "exercises": [EXERCISE],
     },
-    "etch_workout_status": {"date": DAY, "status": "done"},
+    "etch_workout_status": {"date": DAY, "status": "done", "done_sets": [3]},
 }
+# What #325 answers when an open complaint closes a movement: the area comes from
+# the catalogue of exercises, the words of the complaint stay in the backend.
+CLOSED_BY_COMPLAINT = (
+    "открытая жалоба на область «плечо»: подтягивания нагружает её, "
+    "вернётся после закрытия жалобы"
+)
 
 
 async def test_the_tools_and_their_hints(etch: Etch) -> None:
@@ -401,7 +407,7 @@ async def test_a_workout_is_proposed_set_and_closed(
     closed = await etch.ok("etch_workout_status", **WRITES["etch_workout_status"])
 
     assert closed["status"] == "done"
-    propose, put, status = backend.writes
+    propose, put, progress, status = backend.writes
     assert propose.path == f"/training/plan/{DAY}/propose"
     assert propose.body == {"wish": "без бега", "minutes": 40}
     assert (put.method, put.path) == ("PUT", f"/training/plan/{DAY}")
@@ -412,8 +418,123 @@ async def test_a_workout_is_proposed_set_and_closed(
         "source": "mcp",
         "exercises": [{**EXERCISE, "weight_kg": None, "note": None}],
     }
+    assert progress.body == {"done_sets": [3]}
     assert status.path == f"/training/plan/{DAY}/status"
     assert status.body == {"status": "done"}
+
+
+@pytest.fixture
+def two_exercises(backend: FakeBackend) -> FakeBackend:
+    (squat,) = payloads.workout_plan()["exercises"]
+    plank = {**squat, "name": "планка", "pattern": "core", "sets": 2, "reps": "30 сек"}
+    backend.plan = payloads.workout_plan(status="accepted", exercises=[squat, plank])
+    return backend
+
+
+@pytest.mark.parametrize(
+    ("said", "sent"),
+    [({"done_sets": [2, 0]}, [2, 0]), ({"all_as_planned": True}, [3, 2])],
+)
+async def test_a_workout_is_closed_after_its_sets_are_written(
+    etch: Etch, two_exercises: FakeBackend, said: dict[str, Any], sent: list[int]
+) -> None:
+    """`done` counts the sets marked by then: before them it records nothing."""
+    closed = await etch.ok("etch_workout_status", date=DAY, status="done", **said)
+
+    path = f"/training/plan/{DAY}"
+    assert [(one.method, one.path, one.body) for one in two_exercises.writes] == [
+        ("PUT", f"{path}/progress", {"done_sets": sent}),
+        ("POST", f"{path}/status", {"status": "done"}),
+    ]
+    assert closed["status"] == "done"
+    assert [one["done_sets"] for one in closed["exercises"]] == sent
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        {},
+        {"all_as_planned": False},
+        {"done_sets": []},
+        {"done_sets": [0, 0]},
+        {"done_sets": [3, 2], "all_as_planned": True},
+        {"done_sets": [0, 0], "all_as_planned": True},
+        {"done_sets": [-1, 2]},
+    ],
+)
+async def test_a_workout_is_not_closed_without_the_sets(
+    etch: Etch,
+    two_exercises: FakeBackend,
+    journal: Callable[[], list[dict[str, Any]]],
+    said: dict[str, Any],
+) -> None:
+    answer = await etch.refused("etch_workout_status", date=DAY, status="done", **said)
+
+    assert "done_sets" in answer
+    assert two_exercises.seen == []
+    assert journal() == []
+
+
+@pytest.mark.parametrize("status", [404, 422, 500])
+async def test_done_is_not_sent_when_the_sets_were_refused(
+    etch: Etch, two_exercises: FakeBackend, status: int
+) -> None:
+    progress = f"/training/plan/{DAY}/progress"
+    two_exercises.answers[f"PUT {progress}"] = (status, {"detail": payloads.LEAK})
+
+    said = await etch.refused(
+        "etch_workout_status", date=DAY, status="done", done_sets=[3, 2]
+    )
+
+    assert payloads.LEAK not in said
+    assert [one.path for one in two_exercises.writes] == [progress]
+
+
+async def test_nothing_is_closed_as_planned_without_a_plan(
+    etch: Etch, backend: FakeBackend
+) -> None:
+    backend.plan = None
+
+    await etch.refused(
+        "etch_workout_status", date=DAY, status="done", all_as_planned=True
+    )
+
+    assert backend.writes == []
+
+
+@pytest.mark.parametrize("status", ["accepted", "skipped"])
+async def test_only_done_takes_sets(
+    etch: Etch, backend: FakeBackend, status: str
+) -> None:
+    await etch.refused("etch_workout_status", date=DAY, status=status, done_sets=[3])
+    assert backend.seen == []
+
+    await etch.ok("etch_workout_status", date=DAY, status=status)
+    assert [one.body for one in backend.writes] == [{"status": status}]
+
+
+@pytest.mark.parametrize(
+    ("call", "arguments"),
+    [
+        (f"PUT /training/plan/{DAY}", WRITES["etch_workout_set"]),
+        (
+            f"POST /training/plan/{DAY}/status",
+            {"date": DAY, "status": "accepted"},
+        ),
+    ],
+)
+async def test_a_movement_closed_by_a_complaint_is_named_in_the_words_of_etch(
+    etch: Etch, backend: FakeBackend, call: str, arguments: dict[str, Any]
+) -> None:
+    tool = "etch_workout_set" if call.startswith("PUT") else "etch_workout_status"
+    backend.answers[call] = (422, {"detail": CLOSED_BY_COMPLAINT})
+    assert CLOSED_BY_COMPLAINT in await etch.refused(tool, **arguments)
+
+    # A validation error of the framework is a list that repeats the input.
+    backend.answers[call] = (422, {"detail": [{"input": payloads.LEAK}]})
+    said = await etch.refused(tool, **arguments)
+    assert payloads.LEAK not in said
+    assert "Etch" in said
 
 
 @pytest.mark.parametrize(
@@ -439,12 +560,12 @@ async def test_a_workout_outside_the_contract_is_refused_here(
 async def test_a_refusal_of_the_backend_is_retold_not_quoted(
     etch: Etch, backend: FakeBackend, status: int
 ) -> None:
-    detail = {"detail": f"упражнение закрыто: {payloads.COMPLAINT}"}
+    detail = {"detail": f"отказ: {payloads.COMPLAINT}"}
     path = f"/training/plan/{DAY}"
-    backend.answers[f"PUT {path}"] = (status, detail)
+    backend.answers[f"POST {path}/propose"] = (status, detail)
     backend.answers[f"GET {path}"] = (status, detail)
 
-    for tool in ("etch_workout_set", "etch_workout_get"):
+    for tool in ("etch_workout_propose", "etch_workout_get"):
         said = await etch.refused(tool, **{**READS, **WRITES}[tool])
         assert payloads.LEAK not in said
         assert "Etch" in said

@@ -1,5 +1,5 @@
 # [review:need-review] PHASE-03/326
-# summary: HTTP client of the Etch backend — the key in a header, every failure turned into this service's own sentence, because the backend's own `detail` may quote a body complaint
+# summary: HTTP client of the Etch backend — the key in a header, every failure turned into this service's own sentence; the backend's `detail` is shown only where a tool asks for it by status
 from __future__ import annotations
 
 import logging
@@ -10,6 +10,8 @@ from typing import Any
 import httpx2
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, SecretStr, ValidationError
+
+from app.text import clean_text
 
 logger = logging.getLogger(__name__)
 
@@ -67,13 +69,15 @@ class Backend:
         body: Any = None,
         headers: Mapping[str, str] | None = None,
         timeout_s: float = TIMEOUT_S,
+        shown: int | None = None,
     ) -> Reply:
         """
         One call, or a ToolError in words of this service.
 
         `errors` says what a status means for this very call. The body of a
-        refusal is never read: a 422 of the training plan names the complaint
-        that closed an exercise.
+        refusal stays here, since a `detail` can carry anything the backend put
+        together. `shown` names the one status whose sentence is written for
+        clients and goes out as it is.
         """
         try:
             answer = await self._http.request(
@@ -90,12 +94,23 @@ class Backend:
             logger.warning("backend unreachable: %s", type(broken).__name__)
             raise ToolError(UNREACHABLE) from None
         if not answer.is_success:
+            if answer.status_code == shown and (said := _sentence(answer)):
+                raise ToolError(said)
             known = {**BY_STATUS, **(errors or {})}
             raise ToolError(known.get(answer.status_code, REFUSED))
         try:
             return Reply(answer.status_code, answer.json())
         except ValueError:
             raise ToolError(UNREADABLE) from None
+
+
+def _sentence(refusal: httpx2.Response) -> str | None:
+    """The `detail` when it is a sentence; the framework's own is a list of inputs."""
+    try:
+        detail = refusal.json()["detail"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return clean_text(detail) if isinstance(detail, str) else None
 
 
 def read[ViewT: BaseModel](model: type[ViewT], data: Any) -> ViewT:

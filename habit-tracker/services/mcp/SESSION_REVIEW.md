@@ -13,6 +13,7 @@
 - `app/text.py` — **new**: дозы и невидимые символы не выходят внутри обычного текста; шаблоны повторяют `backend/app/llm/dose_guard.py`.
 - `app/views.py` — **new**: явный список полей каждого ответа. Смотреть первым.
 - `app/backend.py`, `app/tools.py`, `app/journal.py` — **new**: клиент backend без пересылки `detail`, инструменты, журнал записи.
+- `etch_workout_status` закрывает тренировку только со сделанными подходами: сначала `PUT …/progress`, потом `done`; отказ 422 плану тренировки показывается текстом backend.
 - `app/main.py`, `app/__main__.py` — **new**: сборка приложения, проверка `Host`, предел тела запроса, один процесс uvicorn.
 - `tests/*` — **new**: поддельный backend с полными ответами, OAuth, вход, контракт каждого инструмента.
 - `Dockerfile`, `.dockerignore`, `pyproject.toml`, `uv.lock`, `README.md` — **new**.

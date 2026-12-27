@@ -7,7 +7,7 @@ The models are allowlists: `extra="ignore"` drops whatever is not named here, so
 a field the backend gains tomorrow stays inside until somebody adds it to this
 file. Deliberately absent: the notebook of the day, every `note`, the prose of
 the итог, supplements, `lede`/`why_md`/`plan_md` and the reasons of the training
-gates, which quote a body complaint.
+gates, which are worded around a body complaint.
 
 Names are those of the backend, so an answer can be matched with its API.
 """
@@ -52,8 +52,8 @@ HEALTH_METRICS = frozenset(
     )
 )
 
-# The backend explains a gate in a sentence that may quote the complaint behind
-# it, so the sentence stays there and the code is explained here.
+# The backend words a gate around the complaint or the numbers behind it. The
+# sentence stays there; a code from this list is explained here.
 GATE_MEANING = {
     "complaint": "упражнение нагружает место, на которое есть открытая жалоба",
     "heavy_48h": "эта группа мышц тяжело работала меньше 48 часов назад",
