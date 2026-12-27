@@ -1,5 +1,5 @@
 # [review:need-review] PHASE-03/325
-# summary: the two pure halves of the workout of a date — WorkoutFacts, the numbers a proposal is written from (with nothing about complaints in it), and training_fact(), what a finished plan adds to `training_day`
+# summary: the two pure halves of the workout of a date — WorkoutFacts, the numbers a proposal is written from (with nothing about complaints in it), and TrainingFact, what a finished plan says about the day and how it joins what a person already wrote there
 """
 The workout of a date without a database and without a model (`#325`).
 
@@ -12,7 +12,7 @@ prompt that remembers to leave it out.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
@@ -23,6 +23,7 @@ __all__ = [
     "PastWorkout",
     "TrainingFact",
     "WorkoutFacts",
+    "join_facts",
     "training_fact",
 ]
 
@@ -69,11 +70,12 @@ class WorkoutFacts:
 
 @dataclass(frozen=True)
 class TrainingFact:
-    """What a finished plan says about the body: one row of `training_day`."""
+    """The fields of `training_day` a plan may write; the defaults are an empty day."""
 
-    patterns: list[str]
-    sets: dict[str, int]
-    done_md: str
+    patterns: list[str] = field(default_factory=list)
+    sets: dict[str, int] = field(default_factory=dict)
+    done_md: str | None = None
+    skipped: bool = False
 
 
 def _done_line(exercise: Mapping[str, Any]) -> str:
@@ -95,3 +97,26 @@ def training_fact(title: str, exercises: Sequence[Mapping[str, Any]]) -> Trainin
         sets[one["pattern"]] = sets.get(one["pattern"], 0) + one["done_sets"]
     lines = "; ".join(_done_line(one) for one in done) or "подходы не отмечены"
     return TrainingFact(patterns=list(sets), sets=sets, done_md=f"{title}: {lines}")
+
+
+def join_facts(before: TrainingFact, done: TrainingFact) -> TrainingFact:
+    """
+    A finished plan over what the day already said.
+
+    A pattern named by both counts once, by the larger number: a person who
+    wrote the training into the day and then finished the plan has most likely
+    written the same training down twice. The text is added under the old one,
+    unless it is already there.
+    """
+    texts = [before.done_md] if before.done_md else []
+    if done.done_md and done.done_md not in (before.done_md or ""):
+        texts.append(done.done_md)
+    patterns = list(dict.fromkeys([*before.patterns, *done.patterns]))
+    return TrainingFact(
+        patterns=patterns,
+        sets={
+            pattern: max(before.sets.get(pattern, 0), done.sets.get(pattern, 0))
+            for pattern in {**before.sets, **done.sets}
+        },
+        done_md="\n".join(texts) or None,
+    )

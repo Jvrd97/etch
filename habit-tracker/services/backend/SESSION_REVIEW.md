@@ -3168,3 +3168,11 @@ ADR: `docs/PHASE-03/ADRs/in-review/ADR-0023-plan-line-writes-category-history.md
 - `app/training/gates.py` — mod: каталог 12 → 29 движений; причина гейта жалобы называет область каталога, а не слова жалобы (видно и в `GET /training/state`); `complaint_reason` для названия, которое написал человек.
 - `app/crud/training.py` — mod: `read_snapshot` — тот же снимок без записи.
 - `app/models/training.py`, `app/models/__init__.py`, `tests/test_training_gates.py` — mod.
+
+Круг 2 (PHASE-03/325), по ревью. Тронуто 12 файлов, все `mod`; `app/core/database.py` — впервые. Миграция та же, `d5f7a9b1c3e6`, в неё добавлена колонка `day_before` (ревизия ещё не слита).
+
+- День человека: `done` объединяет план с тем, что в дне уже записано (паттерны вместе, подходы — максимум по паттерну, текст дописывается), `day_before` хранит поля дня до плана. Уход с `done` и `skipped` возвращает их, если день с тех пор не правил человек; строку, которую завёл план, удаляет, если в ней больше ничего нет, — серия пропусков не обрывается. Повторный `done` день не трогает (`app/crud/workout_plan.py`, `app/training/workout.py`, `app/crud/training.py`).
+- Жалобы: `accepted` из `proposed` и `skipped` проверяется, как `PUT` (422); после ответа модели снимок читается заново. Область узнаётся по основам слов (`AREA_STEMS`: «колени», «в плече»), в строке проверяется каждое названное движение, неизвестное имя закрыто, когда закрыт весь паттерн (`app/training/gates.py`, `app/api/training.py`, `app/llm/workout_plan.py`). Это видно и в `GET /training/state`: гейт жалобы там тот же.
+- Утечки: `hide_parameters=True` у движка базы; `\u0000` — 422 в теле и 502 в ответе модели (`app/schemas/workout_plan.py`); тест лога ищет метку в `caplog.text` вместе с traceback.
+- Первая запись `training_day` — `ON CONFLICT DO NOTHING` (`claim_training_day`), ею же пользуется `PUT /day/{date}/training`.
+- Тесты проверены 17 намеренными поломками кода, включая шесть из ревью: каждая роняет хотя бы один тест.

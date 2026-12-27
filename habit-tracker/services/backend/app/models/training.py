@@ -314,6 +314,10 @@ class WorkoutPlan(Base):
     the body: only `done` and `skipped` cross over, through
     `app.crud.workout_plan`.
 
+    `day_before` is what makes that crossing reversible: the plan's fields of
+    `training_day` as they were before `done` or `skipped` wrote over them, `{}`
+    when the date had no row. NULL while the plan has nothing in the day.
+
     `rir`, `volume_factor`, `excluded` and `gates` are the answer of
     `app.training.gates` at the moment the plan was written. They are stored
     rather than recomputed on read, because a gate that closes later must not
@@ -353,6 +357,12 @@ class WorkoutPlan(Base):
     )
     gates: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, default=list, server_default="[]"
+    )
+    # `none_as_null`: «nothing to give back» is SQL NULL, not the JSON one. The
+    # ignore: the constructor of JSONB carries no annotations in SQLAlchemy 2.0.23.
+    day_before: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True),  # type: ignore[no-untyped-call]
+        nullable=True,
     )
 
     created_at: Mapped[datetime] = mapped_column(

@@ -5,8 +5,11 @@
 
 from datetime import date
 
+import pytest
+
 from app.models.training import PATTERNS
 from app.training.gates import (
+    AREA_STEMS,
     CATALOGUE,
     GATE_COMPLAINT,
     GATE_HEAVY_48H,
@@ -178,13 +181,105 @@ def test_a_reason_names_the_area_and_not_the_words_of_the_complaint() -> None:
     assert not any("щёлкает" in reason or "левое" in reason for reason in reasons)
 
 
-def test_a_written_name_is_matched_through_case_and_an_added_detail() -> None:
-    hurt = ("левое плечо",)
+SHOULDER = ("левое плечо",)
+KNEE = ("правое колено",)
 
-    assert complaint_reason("Подтягивания ", hurt) is not None
-    assert complaint_reason("подтягивания с весом", hurt) is not None
-    # «отжимания на брусьях» is a movement of its own, not a detail of «отжимания».
-    assert complaint_reason("отжимания на брусьях", hurt) is not None
-    assert complaint_reason("отжимания", hurt) is None
-    assert complaint_reason("бильярд", hurt) is None
-    assert complaint_reason("подтягивания", ()) is None
+
+@pytest.mark.parametrize(
+    ("name", "pattern"),
+    [
+        ("Подтягивания ", "pull"),
+        ("подтягивания с весом", "pull"),
+        # A movement of its own, not a detail of «отжимания».
+        ("отжимания на брусьях", "push"),
+        # Every movement of the line is asked, in either order.
+        ("австралийские тяги + подтягивания", "pull"),
+        ("подтягивания, потом австралийские тяги", "pull"),
+        ("австралийские подтягивания и подтягивания", "pull"),
+    ],
+)
+def test_a_written_movement_is_closed(name: str, pattern: str) -> None:
+    reason = complaint_reason(name, pattern, SHOULDER)
+
+    assert reason is not None
+    assert "плечо" in reason
+
+
+@pytest.mark.parametrize(
+    ("name", "pattern"),
+    [
+        ("отжимания", "push"),
+        ("австралийские тяги", "pull"),
+        # The same movement under its other name, not a detail of «подтягивания».
+        ("Австралийские подтягивания", "pull"),
+        ("бильярд", "cardio"),
+    ],
+)
+def test_a_written_movement_stays_open(name: str, pattern: str) -> None:
+    assert complaint_reason(name, pattern, SHOULDER) is None
+
+
+def test_an_unknown_name_is_closed_when_its_whole_pattern_is() -> None:
+    # Both runs of the catalogue load the knee, so «бег» under any name does.
+    for name in ("бег", "пробежка", "кросс по парку"):
+        reason = complaint_reason(name, "run", KNEE)
+        assert reason is not None, name
+        assert "колено" in reason
+        assert "правое" not in reason
+
+    # The knee closes some of the legs and none of the core.
+    assert complaint_reason("жим ногами", "legs", KNEE) is None
+    assert complaint_reason("пилатес", "core", KNEE) is None
+    assert complaint_reason("бег", "run", SHOULDER) is None
+    assert complaint_reason("бег", "run", ()) is None
+
+
+@pytest.mark.parametrize(
+    ("complaint", "name"),
+    [
+        ("колени", "присед"),
+        ("болит под коленом", "присед"),
+        ("коленный сустав", "присед"),
+        ("боль в плече", PULLUPS),
+        ("Плечи забиты", PULLUPS),
+        ("левый локтевой сустав", PULLUPS),
+        ("тянет в локте", PULLUPS),
+        ("потянул запястья", "отжимания"),
+        ("лучезапястный сустав", "отжимания"),
+        ("прострел в пояснице", "румынская тяга"),
+        ("поясничный отдел", "румынская тяга"),
+        ("подвернул голеностопный", "скакалка"),
+        ("защемило шею", "скручивания"),
+        ("шейный отдел", "скручивания"),
+    ],
+)
+def test_an_inflected_complaint_fires_the_gate(complaint: str, name: str) -> None:
+    offer = suggest(snapshot(open_complaints=(complaint,)))
+
+    assert name not in offer.exercises
+
+
+@pytest.mark.parametrize(
+    "complaint",
+    [
+        "бильярд",
+        "поколение",
+        "предплечье",
+        "потерял наколенник",
+        "нужно пояснение",
+        "протеиновый шейк",
+        "пояс",
+        "локация",
+        "",
+    ],
+)
+def test_a_word_that_only_looks_like_an_area_closes_nothing(complaint: str) -> None:
+    assert suggest(snapshot(open_complaints=(complaint,))).excluded == ()
+
+
+def test_every_area_of_the_catalogue_has_its_stems() -> None:
+    used = {area for one in CATALOGUE for area in one.areas}
+
+    assert used == set(AREA_STEMS)
+    for area in used:
+        assert suggest(snapshot(open_complaints=(area,))).excluded, area

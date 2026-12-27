@@ -1,6 +1,6 @@
 # [review:need-review] PHASE-03/92, PHASE-03/325
 # summary: GET/PUT /training/state (the snapshot recomputed on every read, plus the gated suggestion), GET/POST/PATCH /body-complaints (a symptom opens a gate, closing it reopens the movements) and GET/POST /personal-records
-# summary: PHASE-03/325 — /training/plan/{date}: the read with the movements allowed that day, the proposal by the model (409 taken, 503 no backend, 502 unusable answer), the write of a person's plan (422 on a movement a complaint closed), its status and its progress; no wish, complaint or answer reaches a log line
+# summary: PHASE-03/325 — /training/plan/{date}: the read with the movements allowed that day, the proposal by the model (409 taken, 503 no backend, 502 unusable answer), the write of a person's plan and the acceptance of a proposed one (422 on a movement a complaint closed), its status and its progress; no wish, complaint or answer reaches a log line
 """
 Ручки тренировки.
 
@@ -20,6 +20,7 @@
 """
 
 import logging
+from collections.abc import Iterable, Sequence
 from datetime import date
 from uuid import UUID
 
@@ -34,13 +35,14 @@ from app.crud import training as training_crud
 from app.crud import workout_plan as workout_crud
 from app.day.rules import NoRuleForDate
 from app.llm.client import LLMClient, LLMError
-from app.llm.workout_plan import WorkoutPlanError, propose_workout
+from app.llm.workout_plan import WorkoutPlanError, propose_workout, still_allowed
 from app.models.training import (
     COMPLAINT_CLOSED,
     COMPLAINT_STATUSES,
     WORKOUT_ACCEPTED,
     WORKOUT_DONE,
     WORKOUT_PROPOSED,
+    WORKOUT_SKIPPED,
     WORKOUT_SOURCE_AI,
     BodyComplaint,
     WorkoutPlan,
@@ -330,6 +332,22 @@ def _refuse_if_taken(row: WorkoutPlan | None) -> None:
         )
 
 
+def _refuse_if_closed(
+    movements: Iterable[tuple[str, str]], complaints: Sequence[str]
+) -> None:
+    """422 for a plan with a movement an open complaint closed: `(name, pattern)`."""
+    closed = [
+        reason
+        for name, pattern in movements
+        if (reason := complaint_reason(name, pattern, complaints))
+    ]
+    if closed:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="; ".join(closed),
+        )
+
+
 @router.get("/training/plan/{on}", response_model=WorkoutPlanDayResponse)
 async def get_workout_plan(
     on: date, db: AsyncSession = Depends(get_db)
@@ -390,6 +408,11 @@ async def propose_workout_plan(
     )
     try:
         content = await propose_workout(llm, facts)
+        held = await workout_crud.hold_plan(db, on)
+        _refuse_if_taken(held)
+        # Read again: a complaint may have opened while the model was thinking.
+        offer = suggest(await training_crud.read_snapshot(db, on))
+        content = still_allowed(content, workout_crud.allowed_exercises(offer))
     except WorkoutPlanError as error:
         # The error can quote the answer; the log line says only what happened.
         logger.warning("workout plan answer rejected")
@@ -403,8 +426,6 @@ async def propose_workout_plan(
             status_code=status.HTTP_502_BAD_GATEWAY, detail="Модель не ответила."
         ) from error
 
-    held = await workout_crud.hold_plan(db, on)
-    _refuse_if_taken(held)
     return _plan(
         await workout_crud.save_plan(
             db,
@@ -430,22 +451,16 @@ async def put_workout_plan(
     уже отмеченные у того же движения, правку переживают.
     """
     await _require_rule(db, on)
+    held = await workout_crud.hold_plan(db, on)
     snapshot = await training_crud.read_snapshot(db, on)
-    closed = [
-        reason
-        for one in body.exercises
-        if (reason := complaint_reason(one.name, snapshot.open_complaints))
-    ]
-    if closed:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="; ".join(closed),
-        )
+    _refuse_if_closed(
+        ((one.name, one.pattern) for one in body.exercises), snapshot.open_complaints
+    )
     return _plan(
         await workout_crud.save_plan(
             db,
             on,
-            await workout_crud.hold_plan(db, on),
+            held,
             body,
             suggest(snapshot),
             status=WORKOUT_ACCEPTED,
@@ -461,11 +476,25 @@ async def post_workout_status(
     """
     Принять план, отметить сделанным или пропустить.
 
-    `done` пишет в тренировку дня выполненные подходы, паттерны и текст и
+    `done` добавляет в тренировку дня выполненные подходы, паттерны и текст и
     пересчитывает состояние; `skipped` ставит пропуск. Повтор того же статуса
-    ничего не удваивает, уход с `done` забирает записанное назад.
+    день не трогает. Уход со статуса возвращает день таким, каким он был, — если
+    после плана его не правил человек.
+
+    Принять предложенный или пропущенный план с движением, закрытым жалобой, —
+    422 с причиной, как у `PUT`: жалоба могла открыться после предложения.
+    `done` и возврат из `done` жалоба не останавливает: это факт и его отмена.
     """
     row = await _held_or_404(db, on)
+    if body.status == WORKOUT_ACCEPTED and row.status in (
+        WORKOUT_PROPOSED,
+        WORKOUT_SKIPPED,
+    ):
+        complaints = await training_crud.list_complaints(db, open_only=True)
+        _refuse_if_closed(
+            ((one["name"], one["pattern"]) for one in row.exercises),
+            [one.area for one in complaints],
+        )
     return _plan(await workout_crud.set_status(db, row, body.status))
 
 

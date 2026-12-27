@@ -11,13 +11,17 @@ from __future__ import annotations
 
 from datetime import date as date_type
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.training import ExcludedResponse, FiredGateResponse
 
 Pattern = Literal["pull", "push", "legs", "core", "run", "cardio"]
+
+# JSON may carry a NUL character and Postgres stores none, in text or in JSONB:
+# without this check it is a database error instead of a refused field.
+PlainText = Annotated[str, Field(pattern=r"^[^\x00]*$")]
 
 MIN_SETS = 1
 MAX_SETS = 10
@@ -40,9 +44,9 @@ class Movement(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    name: str = Field(min_length=1, max_length=MAX_NAME_LENGTH)
+    name: PlainText = Field(min_length=1, max_length=MAX_NAME_LENGTH)
     sets: int = Field(ge=MIN_SETS, le=MAX_SETS)
-    reps: str = Field(
+    reps: PlainText = Field(
         min_length=1,
         max_length=MAX_REPS_LENGTH,
         description="«6-8», «30 сек», «20 мин»",
@@ -50,7 +54,7 @@ class Movement(BaseModel):
     weight_kg: float | None = Field(
         default=None, ge=0, le=MAX_WEIGHT_KG, allow_inf_nan=False
     )
-    note: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+    note: PlainText | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
 
 
 class WorkoutExerciseIn(Movement):
@@ -70,9 +74,9 @@ class WorkoutContent(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    title: str = Field(min_length=1, max_length=MAX_TEXT_LENGTH)
+    title: PlainText = Field(min_length=1, max_length=MAX_TEXT_LENGTH)
     minutes: int = Field(ge=1, le=MAX_PLAN_MINUTES)
-    why: str = Field(default="", max_length=MAX_TEXT_LENGTH)
+    why: PlainText = Field(default="", max_length=MAX_TEXT_LENGTH)
     exercises: list[WorkoutExerciseIn] = Field(min_length=1, max_length=MAX_EXERCISES)
 
 
@@ -87,7 +91,7 @@ class WorkoutProposeIn(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    wish: str | None = Field(default=None, max_length=MAX_WISH_LENGTH)
+    wish: PlainText | None = Field(default=None, max_length=MAX_WISH_LENGTH)
     minutes: int | None = Field(
         default=None, ge=MIN_ASKED_MINUTES, le=MAX_ASKED_MINUTES
     )

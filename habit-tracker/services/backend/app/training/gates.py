@@ -1,6 +1,7 @@
 # [review:need-review] PHASE-03/92, PHASE-03/325
 # summary: the five gates of `/train` over the state snapshot — an open complaint takes out what loads that area, 48 hours guard a heavy pattern, two near-failure days cap the week's intensity, sixteen sets close a pattern and two skipped days cut the volume of the return — all decided without a database so the skill and the page answer the same thing
 # summary: PHASE-03/325 — the catalogue is 29 movements over all six patterns, a complaint's reason names the area of the catalogue instead of the words of the complaint, and complaint_reason() answers the same question for one name a person wrote
+# summary: PHASE-03/325, round 2 — a complaint is matched by the stems of an area («колени», «в плече»), every movement named in a line is asked, and an unknown name is closed when complaints close its whole pattern
 """
 Гейты подбора тренировки, посчитанные над состоянием тела.
 
@@ -18,9 +19,10 @@
 
 **Жалоба сопоставляется областью, а не названием упражнения.** В `body_complaint`
 человек пишет «левое плечо», в каталоге у упражнения стоит область «плечо».
-Совпадение — вхождение кода области в текст жалобы; так «правое плечо» и
-«плечо ноет» попадают в тот же гейт без словаря синонимов. Закрытие жалобы
-возвращает движения тем же путём: снимок перестаёт называть область.
+Совпадение — слово жалобы, которое начинается с основы области (`AREA_STEMS`);
+так «правое плечо», «боль в плече» и «плечи» попадают в тот же гейт, а
+«предплечье» и «поколение» — нет. Закрытие жалобы возвращает движения тем же
+путём: снимок перестаёт называть область.
 
 **Причина называет область каталога, а не слова жалобы** (`#325`). Причина
 хранится вместе с планом дня и уходит наружу через MCP, то есть в модель, а
@@ -33,6 +35,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
@@ -48,6 +51,7 @@ from app.models.training import (
 from app.training.state import TrainingSnapshot
 
 __all__ = [
+    "AREA_STEMS",
     "CATALOGUE",
     "GATE_COMPLAINT",
     "GATE_HEAVY_48H",
@@ -115,11 +119,31 @@ class Exercise:
     what a person writes into a complaint. Matching a coarse code against free
     text is what lets «левое плечо» and «плечо ноет» hit the same gate without a
     dictionary of synonyms nobody would maintain.
+
+    `aliases` are other names of the same movement that would otherwise be read
+    as a different one: «австралийские подтягивания» contains «подтягивания» and
+    does not load the shoulder the way they do.
     """
 
     name: str
     pattern: str
     areas: tuple[str, ...] = ()
+    aliases: tuple[str, ...] = ()
+
+
+# How each area is recognised in the words of a complaint: a word that starts
+# with one of the stems, in any case and number. Whole beginnings and not
+# substrings, or «поколение» would close the squats; the stems stop where a
+# shorter one would catch another word («поясн» — «пояснение», «шей» — «шейк»).
+AREA_STEMS: dict[str, tuple[str, ...]] = {
+    "плечо": ("плеч",),
+    "локоть": ("локот", "локт"),
+    "запястье": ("запяст", "лучезапяст"),
+    "поясница": ("поясниц", "поясничн"),
+    "колено": ("колен", "подколен"),
+    "голеностоп": ("голеностоп",),
+    "шея": ("шея", "шеи", "шее", "шею", "шейн"),
+}
 
 
 # Движения, которыми канон закрывает паттерны, — и весь словарь, из которого
@@ -129,7 +153,11 @@ class Exercise:
 CATALOGUE: tuple[Exercise, ...] = (
     Exercise("подтягивания", PATTERN_PULL, ("плечо", "локоть")),
     Exercise("подтягивания обратным хватом", PATTERN_PULL, ("плечо", "локоть")),
-    Exercise("австралийские тяги", PATTERN_PULL, ()),
+    Exercise(
+        "австралийские тяги",
+        PATTERN_PULL,
+        aliases=("австралийские подтягивания", "горизонтальные подтягивания"),
+    ),
     Exercise("тяга гантели в наклоне", PATTERN_PULL, ()),
     Exercise("тяга резинки к поясу", PATTERN_PULL, ()),
     Exercise("сгибания рук с гантелями", PATTERN_PULL, ("локоть", "запястье")),
@@ -194,6 +222,21 @@ class Suggestion:
     volume_factor: float
 
 
+def _names_area(complaint: str, area: str) -> bool:
+    """Whether a word of the complaint is this area, in any of its forms."""
+    words = re.findall(r"\w+", normal_name(complaint))
+    return any(word.startswith(AREA_STEMS[area]) for word in words)
+
+
+def _closed_area(exercise: Exercise, complaints: Sequence[str]) -> str | None:
+    """The area this movement loads and an open complaint names, if there is one."""
+    for complaint in complaints:
+        for area in exercise.areas:
+            if _names_area(complaint, area):
+                return area
+    return None
+
+
 def _blocked_by_complaints(exercise: Exercise, complaints: Sequence[str]) -> str | None:
     """
     Why an open complaint takes this movement out today, or None if none does.
@@ -202,15 +245,13 @@ def _blocked_by_complaints(exercise: Exercise, complaints: Sequence[str]) -> str
     own words stay in `body_complaint`: this reason is stored with the plan of
     the day and is read by clients that hand it to a model.
     """
-    for complaint in complaints:
-        lowered = complaint.casefold()
-        for area in exercise.areas:
-            if area.casefold() in lowered:
-                return (
-                    f"открытая жалоба на область «{area}»: {exercise.name} "
-                    "нагружает её, вернётся после закрытия жалобы"
-                )
-    return None
+    area = _closed_area(exercise, complaints)
+    if area is None:
+        return None
+    return (
+        f"открытая жалоба на область «{area}»: {exercise.name} нагружает её, "
+        "вернётся после закрытия жалобы"
+    )
 
 
 def normal_name(name: str) -> str:
@@ -218,20 +259,52 @@ def normal_name(name: str) -> str:
     return " ".join(name.casefold().replace("ё", "е").split())
 
 
-def complaint_reason(name: str, complaints: Sequence[str]) -> str | None:
+def _named_in(written: str) -> list[Exercise]:
+    """
+    Every movement of the catalogue a written line names.
+
+    The longest names are taken first and cut out of the line, so «отжимания на
+    брусьях» is one movement and not two, while «австралийские тяги +
+    подтягивания» is two and not the longer one.
+    """
+    rest = normal_name(written)
+    names = [
+        (normal_name(name), one)
+        for one in CATALOGUE
+        for name in (one.name, *one.aliases)
+    ]
+    found: list[Exercise] = []
+    for name, exercise in sorted(names, key=lambda pair: len(pair[0]), reverse=True):
+        if name in rest:
+            rest = rest.replace(name, "|")
+            found.append(exercise)
+    return found
+
+
+def complaint_reason(name: str, pattern: str, complaints: Sequence[str]) -> str | None:
     """
     Why the movement a person wrote is closed by a complaint, or None if it is not.
 
     A person writes «Подтягивания с весом», and the catalogue has «подтягивания»:
-    the longest catalogue name found inside the written one is the movement. A
-    name the catalogue does not know loads nothing this module can judge, and the
-    decision stays with the person.
+    each movement the line names is asked, and one closed is enough. A name the
+    catalogue does not know is judged by its pattern, and only when complaints
+    close every movement of it: «пробежка» is a run whatever it is called, while
+    «жим ногами» may be the very thing a sore knee still allows, and that is the
+    person's to decide.
     """
-    written = normal_name(name)
-    known = [one for one in CATALOGUE if normal_name(one.name) in written]
-    if not known:
+    known = _named_in(name)
+    if known:
+        reasons = (_blocked_by_complaints(one, complaints) for one in known)
+        return next((reason for reason in reasons if reason is not None), None)
+
+    same = [one for one in CATALOGUE if one.pattern == pattern]
+    areas = [area for one in same if (area := _closed_area(one, complaints))]
+    if not same or len(areas) < len(same):
         return None
-    return _blocked_by_complaints(max(known, key=lambda one: len(one.name)), complaints)
+    return (
+        f"открытая жалоба на область «{'», «'.join(dict.fromkeys(areas))}» закрывает "
+        f"все движения паттерна {pattern}: «{name}» вернётся после закрытия жалобы"
+    )
 
 
 def _heavy_recently(snapshot: TrainingSnapshot, pattern: str) -> bool:

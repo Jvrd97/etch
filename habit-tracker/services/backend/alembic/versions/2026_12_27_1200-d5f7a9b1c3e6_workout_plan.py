@@ -6,7 +6,7 @@ Create Date: 2026-12-27 12:00:00.000000+00:00
 """
 
 # [review:need-review] PHASE-03/325
-# summary: reversible — `workout_plan` (one row per date of `day`: status, source, title, minutes, why, the answer of the gates and the movements with the sets done); downgrade drops the table and nothing else
+# summary: reversible — `workout_plan` (one row per date of `day`: status, source, title, minutes, why, the answer of the gates, the movements with the sets done and the training of the day as it was before the plan wrote into it); downgrade drops the table and nothing else
 
 from collections.abc import Sequence
 
@@ -54,6 +54,7 @@ def upgrade() -> None:
         _json_list("exercises"),
         _json_list("excluded"),
         _json_list("gates"),
+        sa.Column("day_before", postgresql.JSONB(), nullable=True),
         _moment("created_at"),
         _moment("updated_at"),
         sa.CheckConstraint(

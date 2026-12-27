@@ -1,5 +1,5 @@
 # [review:need-review] PHASE-03/325
-# summary: the model half of the workout of a date — the prompt rendered from WorkoutFacts (numbers, allowed names, «данных нет» where there is nothing), and the answer checked against the same allowed names in code; fewer than two movements left is an error
+# summary: the model half of the workout of a date — the prompt rendered from WorkoutFacts (numbers, allowed names, «данных нет» where there is nothing), and the answer checked against the same allowed names in code; fewer than two movements left is an error, and so it is when a complaint opened meanwhile takes them out
 """
 A workout proposed by the model (`#325`).
 
@@ -30,13 +30,19 @@ from app.schemas.workout_plan import (
     MAX_PLAN_MINUTES,
     MAX_TEXT_LENGTH,
     Movement,
+    PlainText,
     WorkoutContent,
     WorkoutExerciseIn,
 )
 from app.training.gates import Exercise, normal_name
 from app.training.workout import HealthReading, PastWorkout, WorkoutFacts
 
-__all__ = ["WorkoutPlanError", "build_workout_prompt", "propose_workout"]
+__all__ = [
+    "WorkoutPlanError",
+    "build_workout_prompt",
+    "propose_workout",
+    "still_allowed",
+]
 
 # One movement is an exercise, not a training.
 MIN_EXERCISES = 2
@@ -92,9 +98,9 @@ class _Draft(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    title: str = Field(min_length=1, max_length=MAX_TEXT_LENGTH)
+    title: PlainText = Field(min_length=1, max_length=MAX_TEXT_LENGTH)
     minutes: int = Field(ge=1, le=MAX_PLAN_MINUTES)
-    why: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+    why: PlainText | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
     exercises: list[_DraftMovement] = Field(max_length=MAX_EXERCISES)
 
 
@@ -165,7 +171,11 @@ def build_workout_prompt(facts: WorkoutFacts) -> str:
 def _allowed_only(
     movements: Sequence[Movement], allowed: Sequence[Exercise]
 ) -> list[WorkoutExerciseIn]:
-    """The movements the gates left open, each once, spelled as the catalogue does."""
+    """
+    The movements the gates left open, each once, spelled as the catalogue does.
+
+    Fewer than `MIN_EXERCISES` of them are not a training: `WorkoutPlanError`.
+    """
     known = {normal_name(one.name): one for one in allowed}
     kept: dict[str, WorkoutExerciseIn] = {}
     for movement in movements:
@@ -179,7 +189,23 @@ def _allowed_only(
                 "pattern": exercise.pattern,
             }
         )
+    if len(kept) < MIN_EXERCISES:
+        raise WorkoutPlanError("too few allowed movements in the answer")
     return list(kept.values())
+
+
+def still_allowed(
+    content: WorkoutContent, allowed: Sequence[Exercise]
+) -> WorkoutContent:
+    """
+    The proposal without the movements that closed while it was being written.
+
+    The model thinks for up to two minutes, and a complaint opened meanwhile is
+    exactly the one the plan must obey. Raises as `propose_workout` does.
+    """
+    return content.model_copy(
+        update={"exercises": _allowed_only(content.exercises, allowed)}
+    )
 
 
 async def propose_workout(llm: LLMClient, facts: WorkoutFacts) -> WorkoutContent:
@@ -193,12 +219,9 @@ async def propose_workout(llm: LLMClient, facts: WorkoutFacts) -> WorkoutContent
     draft = parse_json_plan(
         await llm.generate(build_workout_prompt(facts)), _Draft, WorkoutPlanError
     )
-    exercises = _allowed_only(draft.exercises, facts.allowed)
-    if len(exercises) < MIN_EXERCISES:
-        raise WorkoutPlanError("too few allowed movements in the answer")
     return WorkoutContent(
         title=draft.title,
         minutes=draft.minutes,
         why=draft.why or "",
-        exercises=exercises,
+        exercises=_allowed_only(draft.exercises, facts.allowed),
     )

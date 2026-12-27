@@ -1,6 +1,6 @@
 # [review:need-review] PHASE-03/92, PHASE-03/325
 # summary: training persistence — one row per date with what was planned, done, skipped and set aside as the minimum, the recompute that writes `training_state` as a snapshot and carries the authored progression through untouched, the complaints that gate a suggestion, and the personal records
-# summary: PHASE-03/325 — read_snapshot(), the same fold without the write, for a reader that must store nothing
+# summary: PHASE-03/325 — read_snapshot(), the same fold without the write, for a reader that must store nothing; claim_training_day() and hold_training_day() for a writer that has to know what was in the day before it, and a first write that does not collide with another one
 """
 Database access for training.
 
@@ -25,6 +25,7 @@ from collections.abc import Sequence
 from datetime import date, datetime, timezone
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.training import (
@@ -44,6 +45,7 @@ from app.training.state import (
 )
 
 __all__ = [
+    "claim_training_day",
     "close_complaint",
     "complaint_facts",
     "create_complaint",
@@ -51,6 +53,8 @@ __all__ = [
     "day_facts",
     "get_state",
     "get_training_day",
+    "hold_training_day",
+    "is_empty",
     "list_complaints",
     "list_records",
     "list_training_days",
@@ -70,6 +74,61 @@ async def get_training_day(db: AsyncSession, on: date) -> TrainingDay | None:
     """The training of one date, or None when the date has none recorded."""
     result = await db.execute(select(TrainingDay).where(TrainingDay.day_date == on))
     return result.scalar_one_or_none()
+
+
+async def hold_training_day(db: AsyncSession, on: date) -> TrainingDay | None:
+    """The training of `on` as last committed, held until the transaction ends."""
+    result = await db.execute(
+        select(TrainingDay)
+        .where(TrainingDay.day_date == on)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return result.scalar_one_or_none()
+
+
+async def claim_training_day(db: AsyncSession, on: date) -> tuple[TrainingDay, bool]:
+    """
+    The training of `on`, held, and whether this call created its row.
+
+    The insert tolerates a concurrent one, as `ensure_day` does: the person and
+    the plan may both be the first to write the day, and the second of them must
+    find the row of the first instead of failing on its key.
+    """
+    inserted = await db.execute(
+        pg_insert(TrainingDay)
+        .values(day_date=on)
+        .on_conflict_do_nothing(index_elements=["day_date"])
+        .returning(TrainingDay.day_date)
+    )
+    created = inserted.scalar_one_or_none() is not None
+    row = await hold_training_day(db, on)
+    if row is None:  # pragma: no cover - the insert either lands or conflicts
+        raise RuntimeError(f"training of {on.isoformat()} vanished after its insert")
+    return row, created
+
+
+def is_empty(row: TrainingDay) -> bool:
+    """
+    Whether the row says nothing about the day.
+
+    `outdoor_done = False` says something — «улицы не было», — and only its
+    absence is silence.
+    """
+    return row.outdoor_done is None and not any(
+        (
+            row.patterns,
+            row.heavy_patterns,
+            row.sets,
+            row.planned_md,
+            row.done_md,
+            row.skipped,
+            row.near_failure,
+            row.note_md,
+            row.minimum_md,
+            row.minimum_item_id,
+        )
+    )
 
 
 async def list_training_days(db: AsyncSession) -> list[TrainingDay]:
@@ -104,8 +163,7 @@ async def upsert_training_day(
     """
     row = await get_training_day(db, on)
     if row is None:
-        row = TrainingDay(day_date=on)
-        db.add(row)
+        row, _ = await claim_training_day(db, on)
 
     if patterns is not None:
         row.patterns = list(patterns)

@@ -1,12 +1,13 @@
 # [review:need-review] PHASE-03/325
-# summary: persistence of the workout of a date — the numbers gathered for a proposal in a constant number of queries, writes of one date queued by an advisory lock, and the one place where a status change crosses over to `training_day` and the state of the body
+# summary: persistence of the workout of a date — the numbers gathered for a proposal in a constant number of queries, writes of one date queued by an advisory lock, and the one place where a status change crosses over to `training_day` and back, returning the day to what it said before
 """
 Database access for the workout of a date (`#325`).
 
-**`training_day` follows the status and nothing else.** `done` writes patterns,
-sets and the text, `skipped` raises the flag, and leaving either of them takes
-back what it wrote. Every write names its values rather than adding to them, so
-`done` sent twice is the same row.
+**The day belongs to the person, and the plan is a guest in it.** `done` joins
+its patterns, sets and text to what the day already says, `skipped` raises the
+flag, and `day_before` remembers the day without them. Leaving the status gives
+that day back, but only while the day still holds exactly what the plan wrote:
+once a person has corrected it, it is theirs and is not touched again.
 
 **Writers of one date queue.** Each write reads the plan and then writes over
 it, and a new date has no row for `FOR UPDATE` to hold, so the date is held by
@@ -15,9 +16,10 @@ an advisory lock, as `app.crud.entry.lock_day` does.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from datetime import date, timedelta
+from typing import Any
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,6 +34,7 @@ from app.models.training import (
     WORKOUT_ACCEPTED,
     WORKOUT_DONE,
     WORKOUT_SKIPPED,
+    TrainingDay,
     WorkoutPlan,
 )
 from app.schemas.workout_plan import WorkoutContent
@@ -40,7 +43,9 @@ from app.training.state import TrainingSnapshot
 from app.training.workout import (
     HealthReading,
     PastWorkout,
+    TrainingFact,
     WorkoutFacts,
+    join_facts,
     training_fact,
 )
 
@@ -159,37 +164,78 @@ async def gather_facts(
     )
 
 
+def _written(plan: WorkoutPlan) -> dict[str, Any]:
+    """The fields of the day a finished or a skipped plan has written, by name."""
+    if plan.status == WORKOUT_SKIPPED:
+        return {"skipped": True}
+    before = TrainingFact(**(plan.day_before or {}))
+    return asdict(join_facts(before, training_fact(plan.title, plan.exercises)))
+
+
+def _assign(day: TrainingDay, fields: Mapping[str, Any]) -> None:
+    for name, value in fields.items():
+        setattr(day, name, value)
+
+
+async def _own_day(db: AsyncSession, plan: WorkoutPlan) -> TrainingDay | None:
+    """The day, held, if it still says what the plan wrote; None once it does not."""
+    day = await training_crud.hold_training_day(db, plan.day_date)
+    if day is None:
+        return None
+    unchanged = all(
+        getattr(day, name) == value for name, value in _written(plan).items()
+    )
+    return day if unchanged else None
+
+
+async def _enter_day(db: AsyncSession, plan: WorkoutPlan) -> None:
+    """Remember the day as it is and write the plan's fields into it."""
+    day, created = await training_crud.claim_training_day(db, plan.day_date)
+    plan.day_before = (
+        {} if created else {name: getattr(day, name) for name in asdict(TrainingFact())}
+    )
+    _assign(day, _written(plan))
+    await db.flush()
+
+
+async def _leave_day(db: AsyncSession, plan: WorkoutPlan) -> None:
+    """
+    Give the day back as it was before the plan wrote into it.
+
+    A row the plan created goes away with it if nothing else was added: an empty
+    row is a recorded day without a skip, and it would end the run of skipped
+    days that the gate of the return is counted from.
+    """
+    day = await _own_day(db, plan)
+    names, before = _written(plan).keys(), plan.day_before or {}
+    plan.day_before = None
+    if day is None:
+        return
+    given_back = asdict(TrainingFact(**before))
+    _assign(day, {name: given_back[name] for name in names})
+    if not before and training_crud.is_empty(day):
+        await db.delete(day)
+    await db.flush()
+
+
 async def _move(db: AsyncSession, plan: WorkoutPlan, status: str) -> None:
     """
     Give the plan its new status and make the training of the day agree with it.
 
-    Leaving `done` takes back what `done` wrote. Otherwise a day marked done by
-    mistake and then skipped would be a skipped day with sets in the weekly
-    volume. Only the plan's own three fields are taken back, and only when the
-    plan wrote them: a morning run recorded by `/day-close` is not this module's.
+    The same status again changes nothing in the day: a second `done` must
+    neither count twice nor undo what the person has corrected since the first.
     """
+    in_the_day = (WORKOUT_DONE, WORKOUT_SKIPPED)
     left = plan.status
-    plan.status = status
-    if not {left, status} & {WORKOUT_DONE, WORKOUT_SKIPPED}:
+    if left == status:
         return
-    if status == WORKOUT_DONE:
-        fact = training_fact(plan.title, plan.exercises)
-        await training_crud.upsert_training_day(
-            db,
-            plan.day_date,
-            patterns=fact.patterns,
-            sets=fact.sets,
-            done_md=fact.done_md,
-            skipped=False,
-        )
-    else:
-        day = await training_crud.upsert_training_day(
-            db, plan.day_date, skipped=status == WORKOUT_SKIPPED
-        )
-        if left == WORKOUT_DONE:
-            day.patterns, day.sets, day.done_md = [], {}, None
-            await db.flush()
-    await training_crud.recompute_state(db, today_local())
+    if left in in_the_day:
+        await _leave_day(db, plan)
+    plan.status = status
+    if status in in_the_day:
+        await _enter_day(db, plan)
+    if left in in_the_day or status in in_the_day:
+        await training_crud.recompute_state(db, today_local())
 
 
 async def _stamp(db: AsyncSession, plan: WorkoutPlan) -> WorkoutPlan:
@@ -227,8 +273,9 @@ async def save_plan(
         done.setdefault(one["name"], []).append(one["done_sets"])
 
     plan = held or WorkoutPlan(day_date=on)
-    if held is None:
-        db.add(plan)
+    # Before the movements are replaced: what the plan has in the day is counted
+    # from the old ones.
+    await _move(db, plan, status)
     plan.source = source
     plan.title = content.title
     plan.minutes = content.minutes
@@ -246,7 +293,7 @@ async def save_plan(
         }
         for one in content.exercises
     ]
-    await _move(db, plan, status)
+    db.add(plan)
     return await _stamp(db, plan)
 
 
@@ -263,11 +310,14 @@ async def set_progress(
     Record the sets done, one number per movement of the plan.
 
     A plan already `done` corrects the training of the day with it: the day was
-    counted from these very numbers.
+    counted from these very numbers. A day the person has corrected since is not.
     """
+    day = await _own_day(db, plan) if plan.status == WORKOUT_DONE else None
     plan.exercises = [
         {**one, "done_sets": count} for one, count in zip(plan.exercises, done_sets)
     ]
-    if plan.status == WORKOUT_DONE:
-        await _move(db, plan, WORKOUT_DONE)
+    if day is not None:
+        _assign(day, _written(plan))
+        await db.flush()
+        await training_crud.recompute_state(db, today_local())
     return await _stamp(db, plan)
