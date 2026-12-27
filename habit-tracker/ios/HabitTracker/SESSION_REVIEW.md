@@ -1012,3 +1012,16 @@ Avoid-стрик карточка «N дней чистый» на экране 
 - `ValueText.swift`, `RolesView`, `RolesFormat`, `GoalsView`, `JournalView`, `InsightsView`, `DayFormat` (mod) — даты и квартал словами.
 - Тесты: `WorkoutPlanTests` (+4, сначала падали), `EtchRefreshTests` (+1), `RolesFormatTests` (mod).
 - Под сервер #325 круга 3: правка тренировки, законченной на другом устройстве (409), говорит об этом и перечитывает план. `RoleRulesView` — дата словами; `project.yml` — версия 1.1.
+
+## 2026-12-27 — #329 чат и голос: круг 3 после ревью
+
+Файлов кода: 13, из них новый один.
+
+- `HabitTracker/Features/Chat/ChatViewModel.swift` (mod) — повтор, не ушедший без сети, уходит с экрана, когда ответ нашёлся на сервере. Чат помнит адрес сервера: в Настройках другой — переписка, черновик, план и история забываются, и ничего из них туда не уходит, включая отложенный сброс после «Стоп». Запертый разговор перечитывается, только пока чат на экране.
+- `HabitTracker/Features/Chat/ChatView.swift` (mod) — говорит модели, виден ли чат.
+- `HabitTracker/Features/Chat/ChatPlanCardView.swift`, `ChatHistoryView.swift` (mod) — даты словами через `ValueText.day`.
+- `HabitTracker/Features/Voice/VoiceText.swift`, `SpokenNumbers.swift` (mod) — число словами не пропадает, когда распознаватель начал новую фразу без сигнала; «сто двадцать» → «125» по-прежнему одно число.
+- `HabitTracker/Features/DailySummary/DailySummaryViewModel.swift`, `DailySummaryView.swift` (mod) — при другом сервере текст и дата остаются, план, ключ записи и названия категорий сбрасываются. Рассказ за прошлый день подписан и откладывается кнопкой «Начать за сегодня», не пропадая.
+- `HabitTrackerTests/ChatServerChangeTests.swift` (new); `ChatTurnTests`, `ChatViewModelTests`, `VoiceTextTests`, `DailySummaryViewModelTests` (mod).
+
+В симуляторе с поддельным сервером под двумя адресами: после смены адреса на второй ушли только чтения его собственного разговора. Не проверено: живой микрофон на телефоне, диктовка числа настоящим распознавателем.

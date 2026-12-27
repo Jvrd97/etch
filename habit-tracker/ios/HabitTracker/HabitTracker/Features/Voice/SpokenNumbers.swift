@@ -1,10 +1,16 @@
 // [review:need-review] PHASE-03/329
-// summary: Russian numerals of a dictated phrase read as digits («двадцать пять» is 25, «2 500» is 2500), only to tell whether two phrases say the same words; the text on screen is never rewritten
+// summary: Russian numerals of a dictated phrase read as digits («двадцать пять» is 25, «2 500» is 2500), only to tell whether two phrases say the same words or one number said further; the text on screen is never rewritten
 import Foundation
 
 enum SpokenNumbers {
     private static let thousand = 1000
     private static let digitsInGroup = 3
+
+    /// Whether `number` is `start` said further: 120 goes on to 125, 2000 to 2500.
+    static func grows(_ start: String?, into number: String?) -> Bool {
+        guard let start, let number, Int(start) != nil, Int(number) != nil, start.count == number.count else { return false }
+        return number.hasPrefix(String(start.reversed().drop { $0 == "0" }.reversed()))
+    }
 
     /// `words` (lowercase, no punctuation) with every run of numerals replaced by its digits.
     static func digits(in words: [String]) -> [String] {

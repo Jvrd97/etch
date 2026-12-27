@@ -1,5 +1,5 @@
 // [review:need-review] PHASE-01/212, PHASE-03/329
-// summary: history sheet of the chat — the conversation list, opening one, swipe-to-delete behind a confirmation, and the reason shown when the server (409) or the running answer forbids deleting
+// summary: history sheet of the chat — the conversation list with its days in words, opening one, swipe-to-delete behind a confirmation, and the reason shown when the server (409) or the running answer forbids deleting
 import SwiftUI
 
 struct ChatHistoryView: View {
@@ -92,6 +92,10 @@ struct ChatHistoryView: View {
         .refreshable { await viewModel.loadHistory() }
     }
 
+    static func caption(of conversation: ChatConversationDTO, today: String = DeviceDay.today()) -> String {
+        "\(ValueText.day(conversation.startedOn, today: today)) · сообщений: \(conversation.messageCount)"
+    }
+
     private func row(_ conversation: ChatConversationDTO) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: DS.Spacing.xs) {
@@ -99,7 +103,7 @@ struct ChatHistoryView: View {
                     .font(DS.Typography.card)
                     .foregroundStyle(DS.Palette.textPrimary)
                     .lineLimit(2)
-                Text("\(conversation.startedOn) · сообщений: \(conversation.messageCount)")
+                Text(Self.caption(of: conversation))
                     .font(DS.Typography.caption)
                     .foregroundStyle(DS.Palette.textSecondary)
             }

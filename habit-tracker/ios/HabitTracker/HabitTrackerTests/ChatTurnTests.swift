@@ -1,5 +1,5 @@
 // [review:need-review] PHASE-03/329
-// summary: tests for what a person can do with a chat turn — stop it and keep the text, write the next question meanwhile, get back a question that did not leave, repeat a failed one without a second bubble and without asking twice what the server has answered, wait for an answer the server holds open, leave the screen or meet the Face ID lock, tap a ready question, dictate into the draft, hear the end of an answer in VoiceOver
+// summary: tests for what a person can do with a chat turn — stop it and keep the text, write the next question meanwhile, get back a question that did not leave, repeat a failed one without a second bubble and without asking twice what the server has answered (also after a repeat without the network), wait for an answer the server holds open (read again only while the chat is on screen), leave the screen or meet the Face ID lock, tap a ready question, dictate into the draft, hear the end of an answer in VoiceOver
 import SwiftUI
 import XCTest
 @testable import HabitTracker
@@ -331,6 +331,38 @@ final class ChatTurnTests: XCTestCase {
         XCTAssertEqual(questionsOnScreen, ["Как я спал?"])
     }
 
+    func testAnAnswerFoundAfterARepeatWithoutTheNetworkTakesTheRepeatAway() async {
+        await loseTheAnswer()
+        viewModel.repeatQuestion()
+        await viewModel.awaitTurn()
+        XCTAssertEqual(viewModel.repeatableQuestion, "Как я спал?")
+        api.detailFailures[id] = nil
+        api.details[id] = stored("Как я спал?", answer: "Хорошо", status: ChatMessageDTO.completeStatus)
+
+        // The person left the tab and came back.
+        await viewModel.refresh()
+
+        XCTAssertNil(viewModel.repeatableQuestion, "there is nothing to repeat under a ready answer")
+        XCTAssertEqual(questionsOnScreen, ["Как я спал?"])
+        XCTAssertEqual(answersOnScreen, ["Хорошо"])
+        XCTAssertEqual(viewModel.draft, "")
+        viewModel.repeatQuestion()
+        await viewModel.awaitTurn()
+        XCTAssertEqual(api.sentMessages.count, 1)
+    }
+
+    func testARepeatWithoutTheNetworkStaysWhenTheServerHasNoAnswer() async {
+        await loseTheAnswer()
+        viewModel.repeatQuestion()
+        await viewModel.awaitTurn()
+        api.detailFailures[id] = nil
+        api.details[id] = stored("Как я спал?", answer: "Хоро", status: ChatMessageDTO.interruptedStatus)
+
+        await viewModel.refresh()
+
+        XCTAssertEqual(viewModel.repeatableQuestion, "Как я спал?")
+    }
+
     func testAQuestionWithoutAWholeAnswerIsSentAgain() async {
         for status in [ChatMessageDTO.interruptedStatus, ChatMessageDTO.failedStatus, nil] {
             await loseTheAnswer()
@@ -461,6 +493,52 @@ final class ChatTurnTests: XCTestCase {
         XCTAssertTrue(viewModel.canSend)
         XCTAssertEqual(answersOnScreen, ["Хорошо"])
         XCTAssertTrue(api.resetIDs.isEmpty)
+    }
+
+    func testAnOpenAnswerIsReadAgainOnlyWhileThePersonLooks() async {
+        api.details[id] = stored("Как я спал?", answer: "", status: ChatMessageDTO.streamingStatus)
+        await viewModel.refresh()
+        await waitUntil { api.readCount > 4 }
+
+        viewModel.isWatched = false
+        try? await Task.sleep(for: .milliseconds(40))
+        let reads = api.readCount
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(api.readCount, reads, "nobody looks, the phone and the server rest")
+        await viewModel.refresh()
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(api.readCount, reads + 1, "one read asked for is one read")
+
+        viewModel.isWatched = true
+        api.details[id] = stored("Как я спал?", answer: "Хорошо", status: ChatMessageDTO.completeStatus)
+        await waitUntil { !viewModel.isStuck }
+        XCTAssertEqual(answersOnScreen, ["Хорошо"])
+    }
+
+    func testAnOpenAnswerIsNotReadBehindAnotherTabOrInTheBackground() async throws {
+        api.details[id] = stored("Как я спал?", answer: "", status: ChatMessageDTO.streamingStatus)
+        let tabs = TabsModel()
+        let window = try host(TabsWithChat(tabs: tabs, chat: viewModel))
+        defer { window.isHidden = true }
+        await waitUntil { viewModel.isStuck }
+        let ways: [(String, away: () -> Void, back: () -> Void)] = [
+            ("another tab", { tabs.selected = 1 }, { tabs.selected = 0 }),
+            ("background", { tabs.phase = .background }, { tabs.phase = .active }),
+        ]
+        for (name, away, back) in ways {
+            let seen = api.readCount
+            await waitUntil { api.readCount > seen + 3 }
+
+            away()
+            try? await Task.sleep(for: .milliseconds(300))
+            let reads = api.readCount
+            try? await Task.sleep(for: .milliseconds(200))
+            XCTAssertEqual(api.readCount, reads, name)
+
+            back()
+            await waitUntil { api.readCount > reads + 3 }
+            XCTAssertGreaterThan(api.readCount, reads + 3, "\(name): once back, the wait goes on")
+        }
     }
 
     func testAReadThatEndsDuringTheAnswerDoesNotCallItStuck() async {
@@ -653,6 +731,8 @@ final class ChatTurnTests: XCTestCase {
 @MainActor
 private final class TabsModel: ObservableObject {
     @Published var selected = 0
+    /// A window of a test is not told the phase of the app.
+    @Published var phase = ScenePhase.active
 }
 
 /// The tab bar as the app has it: the chat in one tab, something else in the other.
@@ -665,5 +745,6 @@ private struct TabsWithChat: View {
             NavigationStack { ChatView(viewModel: chat) }.tag(0)
             Text("Другая вкладка").tag(1)
         }
+        .environment(\.scenePhase, tabs.phase)
     }
 }

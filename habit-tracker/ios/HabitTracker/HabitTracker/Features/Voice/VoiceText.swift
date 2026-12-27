@@ -1,5 +1,5 @@
 // [review:need-review] PHASE-03/329
-// summary: how dictated words become text — joining a phrase to what is already written, the words heard across several recognition chunks (a phrase replaces the one before it only when it surely says the same: in doubt both stay), and the live text with the forming part dimmed
+// summary: how dictated words become text — joining a phrase to what is already written, the words heard across several recognition chunks (a phrase replaces the one before it only when it surely says the same: in doubt both stay, and a number counts as the words it was said in), and the live text with the forming part dimmed
 import SwiftUI
 
 enum VoiceText {
@@ -57,8 +57,13 @@ struct SpeechTranscript: Equatable {
         let oldNumbers = SpokenNumbers.digits(in: old)
         let newNumbers = SpokenNumbers.digits(in: new)
         if Self.begins(new, with: old) || Self.begins(newNumbers, with: oldNumbers) { return false }
+        // A number is one word in digits, however many were said. When the phrases begin apart, the words said
+        // are counted: "сто двадцать пять" is three of them, and "Отжался" is not a better version of it.
+        let beginsAlike = oldNumbers.first == newNumbers.first
+            || SpokenNumbers.grows(oldNumbers.first, into: newNumbers.first)
+        let (was, now) = beginsAlike ? (oldNumbers.count, newNumbers.count) : (old.count, new.count)
         // Not closed, yet half of the words are gone: the recognizer began again without saying so.
-        let lostHalf = oldNumbers.count >= Self.shortestLostPhrase && newNumbers.count * 2 <= oldNumbers.count
+        let lostHalf = was >= Self.shortestLostPhrase && now * 2 <= was
         return utteranceEnded || lostHalf
     }
 

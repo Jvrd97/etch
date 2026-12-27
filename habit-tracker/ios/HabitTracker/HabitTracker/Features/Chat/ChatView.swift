@@ -1,6 +1,6 @@
 // [review:need-review] PHASE-01/212, PHASE-03/329
 // summary: Chat screen replacing the #208 placeholder — message feed with the live bubble of the running turn, composer, history sheet and new-conversation button in the toolbar
-// summary: PHASE-03/329 — an answer keeps arriving while another tab is open, an empty chat offers four questions to tap, a failed question has "Повторить" under it, the feed follows the answer until the person scrolls away, the microphone stops with the screen, VoiceOver says the finished answer and every problem while the chat is on screen
+// summary: PHASE-03/329 — an answer keeps arriving while another tab is open, an empty chat offers four questions to tap, a failed question has "Повторить" under it, the feed follows the answer until the person scrolls away, the microphone and the re-reading of a conversation held open stop with the screen and the app, VoiceOver says the finished answer and every problem while the chat is on screen
 import SwiftUI
 
 struct ChatView: View {
@@ -63,9 +63,13 @@ struct ChatView: View {
             }
         }
         .task { await viewModel.refresh() }
-        .onAppear { isOnScreen = true }
+        .onAppear {
+            isOnScreen = true
+            viewModel.isWatched = scenePhase == .active
+        }
         .onDisappear {
             isOnScreen = false
+            viewModel.isWatched = false
             // Only the microphone stops with the screen: an answer goes on until it ends or is stopped.
             viewModel.dictation.stop()
         }
@@ -73,6 +77,7 @@ struct ChatView: View {
         .onChange(of: viewModel.notice) { _, new in say(new) }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { viewModel.dictation.stopForBackground() }
+            viewModel.isWatched = isOnScreen && phase == .active
         }
         .sheet(isPresented: $isHistoryOpen) {
             ChatHistoryView(viewModel: viewModel) { isHistoryOpen = false }

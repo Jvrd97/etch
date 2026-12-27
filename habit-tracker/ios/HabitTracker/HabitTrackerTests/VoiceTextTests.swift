@@ -1,5 +1,5 @@
 // [review:need-review] PHASE-03/329
-// summary: tests for the pure parts of the voice layer — joining phrases, words kept when the recognizer starts over and not doubled when it rewrites them (numbers as digits, words written together), the loudness scale and its bars, and the vocabulary taken from the cached categories
+// summary: tests for the pure parts of the voice layer — joining phrases, words kept when the recognizer starts over and not doubled when it rewrites them (numbers as digits, words written together), a number said in words and not lost before an unsignalled new phrase, the loudness scale and its bars, and the vocabulary taken from the cached categories
 import AVFoundation
 import XCTest
 @testable import HabitTracker
@@ -108,6 +108,24 @@ final class VoiceTextTests: XCTestCase {
         XCTAssertEqual(
             heard(["Съел борщ и котлету", "Съел", "Съел суп"]), "Съел борщ и котлету Съел суп"
         )
+    }
+
+    func testANumberInWordsIsNotLostWhenTheNextPhraseBeginsWithoutASignal() {
+        for (number, next) in [
+            ("сто двадцать пять", ["Отжался"]),
+            ("двадцать пять", ["Потом", "Потом съел", "Потом съел борщ"]),
+            ("две тысячи пятьсот", ["Шагов"]),
+        ] {
+            XCTAssertEqual(heard([number] + next), "\(number) \(next.last ?? "")")
+        }
+    }
+
+    func testANumberThatGrowsIntoDigitsIsNotSaidTwice() {
+        for (words, digits) in [
+            ("сто двадцать", "125"), ("две тысячи", "2500"), ("две тысячи пятьсот", "2520"), ("сто двадцать пять", "125 приседаний"),
+        ] {
+            XCTAssertEqual(heard([words, digits]), digits)
+        }
     }
 
     func testAnEmptyResultErasesNothing() {

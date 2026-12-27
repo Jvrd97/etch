@@ -1,6 +1,6 @@
 // [review:need-review] PHASE-01/212, PHASE-03/230, PHASE-03/329
 // summary: tests for the chat view model on a scripted API — opening (latest, new, named, retry of the same one), a streamed turn folded into the live bubble, refusals, cancelling, late events of an older turn or conversation, a stuck dialogue, guarded deletion from history with a notice tied to its conversation, and plan ticks, apply and dismiss
-// summary: PHASE-03/329 — Stop, a question that comes back to the field, "Повторить" without a second bubble, an answer that outlives the screen but not its model, ready questions, dictation into the draft; the scripted API can hold a read back, the delays of the model are cut to milliseconds
+// summary: PHASE-03/329 — Stop, a question that comes back to the field, "Повторить" without a second bubble, an answer that outlives the screen but not its model, ready questions, dictation into the draft; the scripted API can hold a read back, the delays of the model are cut to milliseconds; days in words on the plan card and in the history
 import XCTest
 @testable import HabitTracker
 
@@ -770,5 +770,16 @@ final class ChatViewModelTests: XCTestCase {
 
         XCTAssertTrue(viewModel.planNotices[9]?.contains(ChatViewModel.planRefreshFailedText) == true)
         XCTAssertEqual(viewModel.plans[9]?.status, ChatPlanDTO.proposedStatus, "the card is unchanged")
+    }
+
+    // MARK: - Dates
+
+    func testDatesReadAsAPersonSaysThem() {
+        let plan = ChatTestData.plan(id: 9)
+        let talk = ChatTestData.conversation(id: 4, messageCount: 3)
+
+        XCTAssertEqual(ChatPlanCardView.title(of: plan, today: "2026-12-27"), "Предложение чата · 25 окт, вс")
+        XCTAssertEqual(ChatHistoryView.caption(of: talk, today: "2026-12-27"), "25 окт, вс · сообщений: 3")
+        XCTAssertEqual(ChatHistoryView.caption(of: talk, today: "2027-01-02"), "25 окт 2026 · сообщений: 3")
     }
 }

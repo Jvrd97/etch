@@ -1,5 +1,5 @@
 // [review:need-review] PHASE-01/213, PHASE-03/227, PHASE-03/230, PHASE-03/250, PHASE-03/329
-// summary: tests for DailySummaryViewModel with a faked recognizer and API — the day (today, another day, a key per day), a plan frozen after an unanswered write, a cancellable draft, dictation stopped by a call or the background, dictation lands in the editable text and survives a refusal or a failure, nothing is sent before the person confirms, uncertain rows start off, one Idempotency-Key per plan across retries, journal replace only when asked and possible, ids are named from the catalogue; the on-device flag of the real recognizer request; whether a write ever left the model (a sheet closed without one owes Today no re-read); the retainer keeps only the model a screen adopted, lets go of one with nothing to lose, and hands an unfinished story or an unanswered write to the screen built after the Face ID lock
+// summary: tests for DailySummaryViewModel with a faked recognizer and API — the day (today, another day, a key per day), a plan frozen after an unanswered write, a cancellable draft, dictation stopped by a call or the background, dictation lands in the editable text and survives a refusal or a failure, nothing is sent before the person confirms, uncertain rows start off, one Idempotency-Key per plan across retries, journal replace only when asked and possible, ids are named from the catalogue; the on-device flag of the real recognizer request; whether a write ever left the model (a sheet closed without one owes Today no re-read); the retainer keeps only the model a screen adopted, lets go of one with nothing to lose, and hands an unfinished story or an unanswered write to the screen built after the Face ID lock; a story of an earlier day is named and can wait for today's; another server in Settings takes the plan, its key and the categories and leaves the words and the day
 import Speech
 import XCTest
 @testable import HabitTracker
@@ -79,7 +79,11 @@ final class DailySummaryViewModelTests: XCTestCase {
         let api: MockDailySummaryAPI
         let speech: FakeSpeech
         let applied: AppliedCounter
+        let settings: ServerSetting
     }
+
+    /// The address in Settings.
+    private final class ServerSetting { var address = "http://home:8000" }
 
     private final class AppliedCounter { var count = 0 }
 
@@ -87,13 +91,15 @@ final class DailySummaryViewModelTests: XCTestCase {
         let api = MockDailySummaryAPI()
         let speech = FakeSpeech()
         let applied = AppliedCounter()
+        let settings = ServerSetting()
         let viewModel = DailySummaryViewModel(
             apiProvider: { api }, dictation: Dictation(speech: speech),
             timeZone: TimeZone(identifier: "UTC")!,
             now: { Date(timeIntervalSince1970: 1_792_918_800) }, // 2026-10-25 09:00 UTC
+            server: { settings.address },
             onApplied: { applied.count += 1 }
         )
-        return Harness(viewModel: viewModel, api: api, speech: speech, applied: applied)
+        return Harness(viewModel: viewModel, api: api, speech: speech, applied: applied, settings: settings)
     }
 
     // MARK: - Dictation
@@ -764,6 +770,193 @@ final class DailySummaryViewModelTests: XCTestCase {
         defer { beforeTheLock.release(told.viewModel) }
 
         XCTAssertTrue(DailySummaryRetainer().model() === told.viewModel)
+    }
+
+    // MARK: - A story of an earlier day
+
+    private func storyOfYesterday() -> Harness {
+        let told = makeHarness()
+        told.viewModel.showPreviousDay()
+        told.viewModel.transcript = "съел борщ"
+        return told
+    }
+
+    func testAStoryOfAnEarlierDayIsNamedWhenItComesBack() {
+        let told = storyOfYesterday()
+        XCTAssertNil(told.viewModel.leftoverLine, "the person has just picked this day")
+        let days = UnfinishedDays()
+        DailySummaryRetainer(unfinished: days).adopt(told.viewModel)
+
+        let shown = modelAfterUnlock(days, spare: makeHarness().viewModel)
+        XCTAssertEqual(shown.leftoverLine, "Незаконченный рассказ за 24 октября")
+
+        shown.showPreviousDay()
+        XCTAssertNil(shown.leftoverLine, "a day picked on this screen needs no reminder")
+    }
+
+    func testAStoryOfTodayComesBackWithoutAReminder() {
+        let told = makeHarness()
+        told.viewModel.transcript = "съел борщ"
+        let days = UnfinishedDays()
+        DailySummaryRetainer(unfinished: days).adopt(told.viewModel)
+
+        XCTAssertNil(modelAfterUnlock(days, spare: makeHarness().viewModel).leftoverLine)
+    }
+
+    func testStartingForTodayKeepsTheEarlierStoryForLater() async {
+        let told = storyOfYesterday()
+        let days = UnfinishedDays()
+        var spares = [makeHarness().viewModel, makeHarness().viewModel]
+        let retainer = DailySummaryRetainer(unfinished: days) { spares.removeFirst() }
+        retainer.adopt(told.viewModel)
+        let shown = retainer.model()
+        await shown.dictation.start()
+        told.speech.emit("и котлету")
+        await waitUntil { shown.dictation.interim == "и котлету" }
+
+        retainer.setAside(shown)
+
+        XCTAssertEqual(shown.transcript, "")
+        XCTAssertTrue(shown.isToday)
+        XCTAssertNil(shown.leftoverLine)
+        shown.transcript = "сегодня бегал"
+        XCTAssertTrue(retainer.model() === shown, "the story being told now comes first")
+
+        // Today's is written, the earlier one is still there with its words and its day.
+        shown.transcript = ""
+        retainer.screenLeft(shown)
+        let earlier = retainer.model()
+        XCTAssertFalse(earlier === shown)
+        XCTAssertEqual(earlier.transcript, "съел борщ и котлету")
+        XCTAssertEqual(earlier.entryDate, "2026-10-24")
+        XCTAssertEqual(earlier.leftoverLine, "Незаконченный рассказ за 24 октября")
+    }
+
+    func testAnUnansweredWriteCannotBeSetAside() async {
+        let h = await harnessWithPlanAndFailedWrite(APIClientError.timeout)
+        let days = UnfinishedDays()
+        let retainer = DailySummaryRetainer(unfinished: days)
+        retainer.adopt(h.viewModel)
+
+        retainer.setAside(h.viewModel)
+
+        XCTAssertTrue(h.viewModel.closeNeedsConfirmation)
+        XCTAssertEqual(h.viewModel.transcript, "день")
+        XCTAssertTrue(retainer.model() === h.viewModel)
+    }
+
+    // MARK: - Another server in Settings
+
+    func testAPlanOfOneServerIsNotWrittenToAnother() async {
+        let h = makeHarness()
+        h.viewModel.showPreviousDay()
+        h.viewModel.transcript = "день"
+        h.api.draftResult = .success(plan(metrics: [metric()]))
+        await h.viewModel.generate()
+        h.settings.address = "http://other:8000"
+
+        await h.viewModel.apply()
+
+        XCTAssertTrue(h.api.applies.isEmpty, "the numbers of categories in it belong to the first server")
+        XCTAssertNil(h.viewModel.plan)
+        XCTAssertEqual(h.viewModel.draftState, .failure(DailySummaryViewModel.serverChangedText))
+        XCTAssertEqual(h.viewModel.transcript, "день")
+        XCTAssertEqual(h.viewModel.entryDate, "2026-10-24")
+
+        await h.viewModel.generate()
+        await h.viewModel.apply()
+        XCTAssertEqual(h.api.drafts.count, 2)
+        XCTAssertEqual(h.api.applies.count, 1)
+        XCTAssertEqual(h.viewModel.applyState, .applied)
+    }
+
+    func testAStoryReopenedUnderAnotherServerKeepsOnlyItsWordsAndDay() async {
+        let h = await harnessWithPlanAndFailedWrite(APIClientError.timeout)
+        h.api.categoriesResult = .success([
+            CategoryDTO(id: 4, name: "Спорт", icon: nil, color: nil, displayMode: "form", isActive: true, fields: []),
+        ])
+        await h.viewModel.loadCategories()
+        let days = UnfinishedDays()
+        DailySummaryRetainer(unfinished: days).adopt(h.viewModel)
+        h.settings.address = "http://other:8000"
+
+        let shown = modelAfterUnlock(days, spare: makeHarness().viewModel)
+
+        XCTAssertEqual(shown.transcript, "день")
+        XCTAssertEqual(shown.entryDate, "2026-10-25")
+        XCTAssertNil(shown.plan)
+        XCTAssertFalse(shown.applyIsUnconfirmed)
+        XCTAssertFalse(shown.closeNeedsConfirmation)
+        XCTAssertTrue(shown.canGenerate)
+        XCTAssertTrue(shown.categories.isEmpty)
+
+        h.api.applyResult = .success(DailySummaryApplyResponseDTO(entryIds: [1], journalEntryId: nil))
+        await shown.generate()
+        await shown.apply()
+        XCTAssertEqual(Set(h.api.applies.map(\.key)).count, 2, "the key of the first server's write is not used here")
+    }
+
+    func testAPlanThatComesBackFromTheFirstServerIsDropped() async {
+        let h = makeHarness()
+        h.viewModel.transcript = "день"
+        h.api.draftResult = .success(plan(metrics: [metric()]))
+        h.api.draftDelay = .milliseconds(60)
+        let drafting = Task { await h.viewModel.generate() }
+        await waitUntil { h.api.drafts.count == 1 }
+        h.settings.address = "http://other:8000"
+        await drafting.value
+
+        XCTAssertNil(h.viewModel.plan)
+        XCTAssertEqual(h.viewModel.transcript, "день")
+        XCTAssertTrue(h.viewModel.canGenerate)
+    }
+
+    func testARebuildCancelledByTheChangeDoesNotBringTheFirstServersPlanBack() async {
+        let h = makeHarness()
+        h.viewModel.transcript = "день"
+        h.api.draftResult = .success(plan(metrics: [metric()]))
+        await h.viewModel.generate()
+        h.api.draftDelay = .milliseconds(200)
+        let rebuilding = Task { await h.viewModel.generate() }
+        await waitUntil { h.api.drafts.count == 2 }
+        h.settings.address = "http://other:8000"
+
+        h.viewModel.followServer()
+        await rebuilding.value
+
+        XCTAssertNil(h.viewModel.plan)
+        XCTAssertNotEqual(h.viewModel.draftState, .loading)
+    }
+
+    func testALateAnswerToTheFirstServersWriteDoesNotCloseTheStory() async {
+        let h = makeHarness()
+        h.viewModel.transcript = "день"
+        h.api.draftResult = .success(plan(metrics: [metric()]))
+        await h.viewModel.generate()
+        h.api.applyDelay = .milliseconds(60)
+        let writing = Task { await h.viewModel.apply() }
+        await waitUntil { h.api.applies.count == 1 }
+        h.settings.address = "http://other:8000"
+        h.viewModel.followServer()
+        await writing.value
+
+        XCTAssertEqual(h.viewModel.applyState, .idle)
+        XCTAssertEqual(h.viewModel.transcript, "день")
+        XCTAssertEqual(h.applied.count, 0)
+    }
+
+    func testADayAlreadyWrittenStaysWrittenUnderAnotherServer() async {
+        let h = makeHarness()
+        h.viewModel.transcript = "день"
+        h.api.draftResult = .success(plan(metrics: [metric()]))
+        await h.viewModel.generate()
+        await h.viewModel.apply()
+        h.settings.address = "http://other:8000"
+
+        h.viewModel.followServer()
+
+        XCTAssertEqual(h.viewModel.applyState, .applied)
+        XCTAssertFalse(h.viewModel.isUnfinished)
     }
 
     // MARK: - Whether a write ever left the model

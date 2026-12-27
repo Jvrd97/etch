@@ -1,6 +1,6 @@
 // [review:need-review] PHASE-01/213, PHASE-01/208, PHASE-03/227, PHASE-03/230, PHASE-03/250, PHASE-03/329
 // summary: day-summary screen — pick the day (today by default, the project's chevron navigator), speak or type it, parse it into a draft (cancellable), review it with every row switchable, then write the checked part; dictation stops when the app leaves the foreground; the screen cannot be left over an unconfirmed write without asking (the sheet: Close button, swipe off; the pushed page: own Back button, swipe back off); an already-applied key (409) ends in a card, not a dead retry button; no NavigationStack of its own; on the More stack a retainer keeps a model with an unconfirmed write across a pop the system makes on its own, and the screen tells the root it must not be popped, each instance under its own token (#230, #250); the retainer adopts the model the screen shows and lets it go after an ordinary exit; the two-finger escape asks like the screen's own Back; the Today sheet hands Today its callback only when the sheet sent a write (applied, 409 or a Close over an unanswered one), so a plain Close leaves Today as it was; a late answer of an old sheet's write closes only its own sheet, and a second close does not forget the first (VoiceDayPresentation, #250)
-// summary: PHASE-03/329 — the live words form inside the text field, lime bars show that the phone hears, a refused microphone leads to iOS Settings; both screens open the story that is not written yet, also after the Face ID lock
+// summary: PHASE-03/329 — the live words form inside the text field, lime bars show that the phone hears, a refused microphone leads to iOS Settings; both screens open the story that is not written yet, also after the Face ID lock, and one of an earlier day says whose it is and offers to start today's
 import SwiftUI
 
 /// The page pushed from More. It owns its view model, so leaving it drops the idempotency key of a
@@ -22,7 +22,7 @@ struct DailySummaryView: View {
     }
 
     var body: some View {
-        DailySummaryContent(viewModel: viewModel)
+        DailySummaryContent(viewModel: viewModel, retainer: retainer)
             .navigationBarBackButtonHidden(viewModel.closeNeedsConfirmation)
             .toolbar {
                 if viewModel.closeNeedsConfirmation {
@@ -54,6 +54,7 @@ struct DailySummaryView: View {
 /// The screen itself, for whoever owns the view model.
 struct DailySummaryContent: View {
     @ObservedObject var viewModel: DailySummaryViewModel
+    let retainer: DailySummaryRetainer
     @FocusState private var textFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
 
@@ -67,6 +68,7 @@ struct DailySummaryContent: View {
                 if viewModel.applyState.isWritten {
                     appliedCard
                 } else {
+                    if let line = viewModel.leftoverLine { leftoverCard(line) }
                     dayNavigator
                     dictationControls
                     transcriptField
@@ -91,6 +93,27 @@ struct DailySummaryContent: View {
 
     // MARK: - Day
 
+    private func leftoverCard(_ line: String) -> some View {
+        Card {
+            VStack(alignment: .leading, spacing: DS.Spacing.sm) {
+                Text(line)
+                    .font(DS.Typography.card)
+                    .foregroundStyle(DS.Palette.textPrimary)
+                    .accessibilityIdentifier("dailySummary.leftover")
+                Text("Он не пропадёт: откроется снова, когда запишете сегодняшний.")
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Palette.textSecondary)
+                Button("Начать за сегодня") { retainer.setAside(viewModel) }
+                    .buttonStyle(LimeButtonStyle(prominent: false))
+                    .frame(minHeight: 44)
+                    .disabled(!viewModel.canChangeDay)
+                    .opacity(viewModel.canChangeDay ? 1 : 0.4)
+                    .accessibilityIdentifier("dailySummary.startToday")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     private var dayNavigator: some View {
         HStack {
             Button { viewModel.showPreviousDay() } label: {
@@ -103,7 +126,8 @@ struct DailySummaryContent: View {
                 Text(DayFormat.title(of: viewModel.entryDate))
                     .font(DS.Typography.card)
                     .foregroundStyle(DS.Palette.textPrimary)
-                if !viewModel.isToday {
+                // It would move an earlier story to today, next to a button that starts today's own.
+                if !viewModel.isToday, viewModel.leftoverLine == nil {
                     Button("Сегодня") { viewModel.showToday() }
                         .font(DS.Typography.caption)
                         .disabled(!viewModel.canChangeDay)
@@ -415,7 +439,7 @@ private struct VoiceDaySheet: View {
 
     var body: some View {
         NavigationStack {
-            DailySummaryContent(viewModel: viewModel)
+            DailySummaryContent(viewModel: viewModel, retainer: retainer)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Закрыть") {

@@ -1,6 +1,6 @@
 // [review:need-review] PHASE-01/212, PHASE-03/230, PHASE-03/329
 // summary: chat screen state — the open conversation and its stored messages, one streamed turn folded from SSE events (answer text kept apart from progress, text before a retrieval dropped, a late event of an older turn or conversation ignored), refusals with their machine codes, history with guarded deletion and a notice tied to its conversation, and proposed plans with a per-row selection
-// summary: PHASE-03/329 — the person can stop an answer (what came stays, the server's open row is closed so the next message is not refused) and ask the failed question again; a question that left once is looked up on the server before it leaves again, so an answered one is shown and not asked twice; an answer cut before `done` is a failure that keeps its text; a conversation the server holds open is read until it closes; a message that did not leave comes back to the field; one model per process, so neither another tab nor the Face ID lock takes the draft or the answer; ready questions of an empty chat; dictation into the draft; what VoiceOver says when an answer ends; every message in Russian
+// summary: PHASE-03/329 — the person can stop an answer (what came stays, the server's open row is closed so the next message is not refused) and ask the failed question again; a question that left once is looked up on the server before it leaves again, so an answered one is shown and not asked twice; an answer cut before `done` is a failure that keeps its text; a conversation the server holds open is read until it closes, while the chat is on screen; a message that did not leave comes back to the field; one model per process, so neither another tab nor the Face ID lock takes the draft or the answer; everything here belongs to one server: when Settings name another one it is forgotten, and nothing of it is sent there; ready questions of an empty chat; dictation into the draft; what VoiceOver says when an answer ends; every message in Russian
 import Combine
 import Foundation
 
@@ -192,6 +192,21 @@ final class ChatViewModel: ObservableObject {
     let dictation: Dictation
 
     private let apiProvider: () -> ChatAPI?
+    private let server: () -> String
+    /// The server everything here came from: its numbers of conversations and plans mean nothing on another.
+    private var shownServer: String
+    /// Whether the chat is before the person's eyes. Only then a conversation the server holds open is read
+    /// over and over: behind another tab or in the background it would only cost the battery.
+    var isWatched = true {
+        didSet {
+            if !isWatched {
+                stuckTask?.cancel()
+                stuckTask = nil
+            } else if isStuck {
+                followOpenRow()
+            }
+        }
+    }
     private var openID: Int?
     /// What "Retry" opens after a failed load: the conversation asked for, not the latest.
     private var retryID: Int?
@@ -221,9 +236,12 @@ final class ChatViewModel: ObservableObject {
     /// (server address / API key) apply without an app restart.
     init(
         apiProvider: @escaping () -> ChatAPI?, dictation: Dictation? = nil,
-        settleDelays: [Duration] = ChatViewModel.settleDelays, stuckDelay: Duration = ChatViewModel.stuckDelay
+        settleDelays: [Duration] = ChatViewModel.settleDelays, stuckDelay: Duration = ChatViewModel.stuckDelay,
+        server: @escaping () -> String = { ServerScopedCacheStore.storedServer() }
     ) {
         self.apiProvider = apiProvider
+        self.server = server
+        self.shownServer = server()
         self.dictation = dictation ?? .live()
         self.settleDelays = settleDelays
         self.stuckDelay = stuckDelay
@@ -289,11 +307,52 @@ final class ChatViewModel: ObservableObject {
 
     var openConversationID: Int? { openID }
 
+    // MARK: - The server in Settings
+
+    private var isOfAnotherServer: Bool { shownServer != server() }
+
+    /// The client for what is on screen: none when Settings name no server, or already another one.
+    private func ownAPI() -> ChatAPI? { isOfAnotherServer ? nil : apiProvider() }
+
+    /// Leaves the first server and opens the latest conversation of the one in Settings; false when they are
+    /// the same. Whatever the person was doing here was about the first server, so it is not done.
+    private func movedToAnotherServer() async -> Bool {
+        guard isOfAnotherServer else { return false }
+        await open(conversationID: nil)
+        return true
+    }
+
+    private func forgetServer() {
+        // The phrase still forming goes with the draft it lands in.
+        dictation.commitNow()
+        cancelTurn()
+        shownServer = server()
+        openID = nil
+        retryID = nil
+        messages = []
+        lastStoredSeq = 0
+        draft = ""
+        drafts = [:]
+        unsure = [:]
+        notice = nil
+        announcement = nil
+        conversations = []
+        historyState = .idle
+        historyNotice = nil
+        plans = [:]
+        planDrafts = [:]
+        planNotices = [:]
+        planBusy = []
+        appliedOperations = [:]
+        applyKeys = [:]
+    }
+
     // MARK: - Opening
 
     /// Screen appeared: load on first show, otherwise re-read what the server stores. A running answer
     /// is left alone, it kept arriving while another tab was open.
     func refresh() async {
+        if await movedToAnotherServer() { return }
         switch screen {
         case .ready(let id):
             guard !isTurnRunning else { return }
@@ -311,7 +370,13 @@ final class ChatViewModel: ObservableObject {
     }
 
     /// Opens one conversation; `nil` means the latest one, or a new one when there is none.
-    func open(conversationID: Int?) async {
+    func open(conversationID asked: Int?) async {
+        var conversationID = asked
+        if isOfAnotherServer {
+            forgetServer()
+            // A number of the first server names nothing on this one: its latest conversation is opened.
+            conversationID = nil
+        }
         // Already on screen: switching to it would cut the running answer short.
         if let conversationID, conversationID == openID, isReady { return }
         // A phrase still forming belongs to the conversation it was said in.
@@ -346,7 +411,7 @@ final class ChatViewModel: ObservableObject {
             openID = id
             show(detail.messages)
             screen = .ready(conversationID: id)
-            await loadPlans(api: api, for: detail.messages, id: id)
+            await loadPlans(api: api, for: detail.messages)
         } catch {
             // Leaving the screen cancels the load; coming back loads again.
             guard mine == generation, !Task.isCancelled else { return }
@@ -355,15 +420,19 @@ final class ChatViewModel: ObservableObject {
     }
 
     func startNewConversation() async {
+        if await movedToAnotherServer() { return }
         notice = nil
         guard let api = apiProvider() else {
             notice = Self.notConfiguredMessage
             return
         }
+        let asked = shownServer
         do {
             let created = try await api.createConversation()
+            guard asked == shownServer else { return }
             await open(conversationID: created.id)
         } catch {
+            guard asked == shownServer else { return }
             notice = Self.message(for: error)
         }
     }
@@ -373,20 +442,23 @@ final class ChatViewModel: ObservableObject {
     }
 
     private func reloadMessages(id: Int, isQuiet: Bool = false, takesOpenTurns: Bool = false) async {
-        guard let api = apiProvider() else { return }
+        guard let api = ownAPI() else { return }
+        let mine = generation
         do {
             try await readMessages(id: id, from: api, takesOpenTurns: takesOpenTurns)
         } catch {
-            guard openID == id, !Task.isCancelled, !isQuiet else { return }
+            guard mine == generation, !Task.isCancelled, !isQuiet else { return }
             notice = Self.message(for: error)
         }
     }
 
     private func readMessages(id: Int, from api: ChatAPI, takesOpenTurns: Bool) async throws {
+        let mine = generation
         let detail = try await api.fetchConversation(id: id)
-        guard openID == id else { return }
+        // Not the number: another server may have a conversation of its own under it.
+        guard mine == generation else { return }
         show(detail.messages, takesOpenTurns: takesOpenTurns)
-        await loadPlans(api: api, for: detail.messages, id: id)
+        await loadPlans(api: api, for: detail.messages)
     }
 
     /// Puts the stored rows on screen and lets go of the ended turns they now hold. A turn the server has
@@ -440,7 +512,8 @@ final class ChatViewModel: ObservableObject {
     }
 
     /// The stored rows tell what became of the questions nobody has read the end of. An answered one leaves
-    /// the field, and its repeat still waiting to be sent is dropped: the answer is what it was after.
+    /// the field, and its repeat that has not left — waiting, or refused by a dead network — is dropped: the
+    /// answer is what it was after.
     private func resolveUnsure(by stored: [ChatMessageDTO], takesOpenTurns: Bool) {
         guard let id = openID else { return }
         let arriving = turn.flatMap { $0.isRunning && $0.sentAfterSeq != nil ? $0.question : nil }
@@ -452,7 +525,7 @@ final class ChatViewModel: ObservableObject {
             if isOpen, !takesOpenTurns { continue }
             if !isOpen { unsure[id]?[question] = nil }
             guard isOpen || whole != nil else { continue }
-            if let turn, turn.isRunning, turn.sentAfterSeq == nil, turn.question == question {
+            if let turn, turn.sentAfterSeq == nil, turn.question == question {
                 turnToken += 1
                 self.turn = nil
             }
@@ -470,7 +543,7 @@ final class ChatViewModel: ObservableObject {
 
     /// The field is shut while the server holds a row open, so the moment it closes must not wait for a tap.
     private func followOpenRow() {
-        guard stuckTask == nil, let id = openID else { return }
+        guard isWatched, stuckTask == nil, let id = openID else { return }
         stuckTask = Task { [weak self, stuckDelay] in
             for _ in 0..<Self.stuckReads {
                 guard (try? await Task.sleep(for: stuckDelay)) != nil else { return }
@@ -520,6 +593,10 @@ final class ChatViewModel: ObservableObject {
 
     /// A question that has left once is looked up on the server before it leaves again.
     private func startTurn(_ question: String) {
+        guard !isOfAnotherServer else {
+            Task { [weak self] in await self?.refresh() }
+            return
+        }
         guard case .ready(let id) = screen, !isBusy else { return }
         notice = nil
         if let last = turn, staysAbove(last, next: question) { earlierTurns.append(last) }
@@ -593,8 +670,8 @@ final class ChatViewModel: ObservableObject {
     private func mayLeave(_ question: String, id: Int, token: Int) async -> Bool {
         guard isCurrent(id: id, token: token) else { return false }
         guard unsure[id]?[question] != nil else { return true }
-        guard let api = apiProvider() else {
-            endTurn(failure: Self.notConfiguredMessage, isStored: false)
+        guard let api = ownAPI() else {
+            endTurn(failure: noServerText, isStored: false)
             return false
         }
         do {
@@ -607,12 +684,14 @@ final class ChatViewModel: ObservableObject {
         return isCurrent(id: id, token: token)
     }
 
+    private var noServerText: String { isOfAnotherServer ? Self.notSentText : Self.notConfiguredMessage }
+
     private func openTurn(
         id: Int, token: Int, question: String
     ) -> AsyncThrowingStream<ChatStreamEvent, Error>? {
         guard isCurrent(id: id, token: token) else { return nil }
-        guard let api = apiProvider() else {
-            endTurn(failure: Self.notConfiguredMessage, isStored: false)
+        guard let api = ownAPI() else {
+            endTurn(failure: noServerText, isStored: false)
             return nil
         }
         turn?.sentAfterSeq = lastStoredSeq
@@ -687,9 +766,9 @@ final class ChatViewModel: ObservableObject {
                 await self.reloadMessages(id: id, isQuiet: true)
                 if !self.hasUnreadTurns { return }
             }
-            guard closesOpenTurn, !Task.isCancelled, let self, let api = self.apiProvider() else { return }
+            guard closesOpenTurn, !Task.isCancelled, let self, let api = self.ownAPI() else { return }
             // A failure needs no word here: the server says 409 to the next question, and the reset button appears.
-            guard (try? await api.resetConversation(id: id)) != nil, self.openID == id else { return }
+            guard (try? await api.resetConversation(id: id)) != nil, !Task.isCancelled else { return }
             await self.reloadMessages(id: id, isQuiet: true)
         }
     }
@@ -729,14 +808,16 @@ final class ChatViewModel: ObservableObject {
 
     /// Unsticks a dialogue whose turn nobody will close.
     func reset() async {
+        if await movedToAnotherServer() { return }
         guard case .ready(let id) = screen, let api = apiProvider() else { return }
+        let mine = generation
         do {
             _ = try await api.resetConversation(id: id)
-            guard openID == id else { return }
+            guard mine == generation else { return }
             notice = nil
             await reloadMessages(id: id)
         } catch {
-            guard openID == id, !Task.isCancelled else { return }
+            guard mine == generation, !Task.isCancelled else { return }
             notice = Self.message(for: error)
         }
     }
@@ -744,16 +825,21 @@ final class ChatViewModel: ObservableObject {
     // MARK: - History
 
     func loadHistory() async {
+        _ = await movedToAnotherServer()
         historyNotice = nil
         guard let api = apiProvider() else {
             historyState = .failure(Self.notConfiguredMessage)
             return
         }
         historyState = .loading
+        let asked = shownServer
         do {
-            conversations = try await api.fetchConversations(limit: Self.historyLimit)
+            let list = try await api.fetchConversations(limit: Self.historyLimit)
+            guard asked == shownServer else { return }
+            conversations = list
             historyState = .loaded
         } catch {
+            guard asked == shownServer else { return }
             historyState = .failure(Self.message(for: error))
         }
     }
@@ -777,6 +863,8 @@ final class ChatViewModel: ObservableObject {
     }
 
     func deleteConversation(id: Int) async {
+        // The row was of the first server: the list is read again instead.
+        if isOfAnotherServer { return await loadHistory() }
         if let reason = deleteBlockedReason(for: id) {
             historyNotice = HistoryNotice(conversationID: id, reason: .answerRunning, text: reason)
             return
@@ -785,15 +873,20 @@ final class ChatViewModel: ObservableObject {
             historyNotice = HistoryNotice(conversationID: id, reason: .other, text: Self.notConfiguredMessage)
             return
         }
+        let asked = shownServer
+        var problem: String?
         do {
             try await api.deleteConversation(id: id)
         } catch APIClientError.unexpectedStatus(404) {
             // Already gone: the list only needs to catch up.
         } catch APIClientError.unexpectedStatus(409) {
-            historyNotice = HistoryNotice(conversationID: id, reason: .other, text: Self.deleteConflictText)
-            return
+            problem = Self.deleteConflictText
         } catch {
-            historyNotice = HistoryNotice(conversationID: id, reason: .other, text: Self.message(for: error))
+            problem = Self.message(for: error)
+        }
+        guard asked == shownServer else { return }
+        if let problem {
+            historyNotice = HistoryNotice(conversationID: id, reason: .other, text: problem)
             return
         }
         if historyNotice?.conversationID == id { historyNotice = nil }
@@ -814,15 +907,16 @@ final class ChatViewModel: ObservableObject {
 
     // MARK: - Plans
 
-    private func loadPlans(api: ChatAPI, for messages: [ChatMessageDTO], id: Int) async {
+    private func loadPlans(api: ChatAPI, for messages: [ChatMessageDTO]) async {
+        let mine = generation
         for planID in messages.compactMap(\.planId) where plans[planID] == nil {
             do {
                 let plan = try await api.fetchPlan(id: planID)
-                guard openID == id else { return }
+                guard mine == generation else { return }
                 plans[planID] = plan
                 planDrafts[planID] = ChatPlanDraft(plan: plan.plan)
             } catch {
-                guard openID == id, !Task.isCancelled else { return }
+                guard mine == generation, !Task.isCancelled else { return }
                 notice = Self.planLoadFailedText + Self.message(for: error)
             }
         }
@@ -833,13 +927,15 @@ final class ChatViewModel: ObservableObject {
     }
 
     func applyPlan(id planID: Int) async {
+        if await movedToAnotherServer() { return }
         guard
             let plan = plans[planID], plan.status == ChatPlanDTO.proposedStatus,
             let draft = planDrafts[planID], !draft.isEmpty,
             !planBusy.contains(planID), let api = apiProvider()
         else { return }
+        let asked = shownServer
         planBusy.insert(planID)
-        defer { planBusy.remove(planID) }
+        defer { if asked == shownServer { planBusy.remove(planID) } }
         // One key per card until the server answers definitively: a retry after a lost
         // answer then returns the original result instead of writing twice.
         let key = applyKeys[planID] ?? UUID().uuidString
@@ -848,12 +944,14 @@ final class ChatViewModel: ObservableObject {
             let result = try await api.applyPlan(
                 id: planID, selection: draft.selection(of: plan.plan), idempotencyKey: key
             )
+            guard asked == shownServer else { return }
             plans[planID] = result.plan
             appliedOperations[planID] = result.appliedOperations
             planNotices[planID] = nil
             applyKeys[planID] = nil
-        } catch let error as APIClientError {
-            if case .unexpectedStatus(let status) = error {
+        } catch {
+            guard asked == shownServer else { return }
+            if case .unexpectedStatus(let status)? = error as? APIClientError {
                 applyKeys[planID] = nil
                 planNotices[planID] = status == 409 ? Self.planConflictText
                     : (status == 422 || status == 400) ? Self.planRejectedText : Self.message(for: error)
@@ -861,27 +959,29 @@ final class ChatViewModel: ObservableObject {
             } else {
                 planNotices[planID] = Self.message(for: error)
             }
-        } catch {
-            planNotices[planID] = Self.message(for: error)
         }
     }
 
     func dismissPlan(id planID: Int) async {
+        if await movedToAnotherServer() { return }
         guard
             let plan = plans[planID], plan.status == ChatPlanDTO.proposedStatus,
             !planBusy.contains(planID), let api = apiProvider()
         else { return }
+        let asked = shownServer
         planBusy.insert(planID)
-        defer { planBusy.remove(planID) }
+        defer { if asked == shownServer { planBusy.remove(planID) } }
+        var isConflict = false
         do {
             try await api.dismissPlan(id: planID)
-            planNotices[planID] = nil
         } catch APIClientError.unexpectedStatus(409) {
-            planNotices[planID] = Self.planConflictText
+            isConflict = true
         } catch {
-            planNotices[planID] = Self.message(for: error)
+            if asked == shownServer { planNotices[planID] = Self.message(for: error) }
             return
         }
+        guard asked == shownServer else { return }
+        planNotices[planID] = isConflict ? Self.planConflictText : nil
         // The server owns the status: take it from there rather than guess.
         await refreshPlan(id: planID, api: api)
     }
@@ -889,9 +989,13 @@ final class ChatViewModel: ObservableObject {
     /// Takes the stored plan; if that fails the card keeps its old state and says so,
     /// next to whatever the card already had to say.
     private func refreshPlan(id planID: Int, api: ChatAPI) async {
+        let asked = shownServer
         do {
-            plans[planID] = try await api.fetchPlan(id: planID)
+            let plan = try await api.fetchPlan(id: planID)
+            guard asked == shownServer else { return }
+            plans[planID] = plan
         } catch {
+            guard asked == shownServer else { return }
             let failure = Self.planRefreshFailedText + Self.message(for: error)
             planNotices[planID] = [planNotices[planID], failure].compactMap { $0 }.joined(separator: " ")
         }
