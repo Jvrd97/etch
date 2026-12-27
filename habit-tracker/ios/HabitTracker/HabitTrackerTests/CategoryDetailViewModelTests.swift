@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/332, PHASE-03/339
+// summary: PHASE-03/332 — one metric at a time, the chart follows a record without another read; PHASE-03/339 — a quick add is checked by the kind of its field
 // [review:need-review] PHASE-01/35-ios-category-detail
 // summary: unit tests for CategoryDetailViewModel — load by category, date grouping, quick-add payload, edit/delete mutation
 // [review:need-review] PHASE-03/310
@@ -379,9 +381,84 @@ final class CategoryDetailViewModelTests: XCTestCase {
         XCTAssertEqual(api.fetchedTableRanges.count, 1)
         XCTAssertEqual(api.fetchedTableRanges[0].to, fixedDate)
         XCTAssertEqual(api.fetchedTableRanges[0].from, "2025-07-22")
-        // km + time become two series on different axes.
-        XCTAssertEqual(viewModel.chartSeries.map(\.fieldId), [10, 11])
-        XCTAssertEqual(viewModel.chartSeries.map(\.axis), [.left, .right])
+        // km and time are two metrics, one on screen at a time.
+        XCTAssertEqual(viewModel.chartMetrics.map(\.id), ["field-10", "field-11"])
+        XCTAssertEqual(viewModel.activeSeries?.fieldId, 10)
+        viewModel.selectedMetricID = "field-11"
+        XCTAssertEqual(viewModel.activeSeries?.fieldId, 11)
+    }
+
+    func testTheChartFollowsAQuickAddAndADeleteWithoutAnotherRead() async {
+        let category = makeCategory(id: 1, name: "Crunches", fields: [makeField(id: 10, name: "Quantity", order: 0)])
+        let api = MockCategoryDetailAPI()
+        let earlier = makeEntry(id: 1, categoryId: 1, date: fixedDate, values: [EntryValueDTO(fieldId: 10, value: "20")])
+        api.entriesResult = .success([earlier])
+        api.tableResult = .success(TableResponseDTO(categories: [], days: [numberDay(fixedDate, km: "20", time: nil)]))
+        let viewModel = makeViewModel(category: category, api: api)
+        await viewModel.load()
+
+        api.createResult = .success(
+            makeEntry(id: 2, categoryId: 1, date: fixedDate, values: [EntryValueDTO(fieldId: 10, value: "15")])
+        )
+        viewModel.quickAddValue = "15"
+        let added = await viewModel.quickAdd()
+        XCTAssertTrue(added)
+        XCTAssertEqual(viewModel.linePoints.last?.values[10], .some(35))
+
+        await viewModel.deleteEditEntry(id: 1)
+        XCTAssertEqual(viewModel.linePoints.last?.values[10], .some(15))
+        XCTAssertEqual(api.fetchedTableRanges.count, 1)
+    }
+
+    /// A read on its way when a record is added does not hold it: the record must not vanish.
+    func testARecordAddedDuringARepeatedReadStaysOnScreen() async {
+        let category = makeCategory(id: 1, name: "Crunches", fields: [makeField(id: 10, name: "Quantity", order: 0)])
+        let api = MockCategoryDetailAPI()
+        let viewModel = makeViewModel(category: category, api: api)
+        await viewModel.load()
+        let added = makeEntry(id: 2, categoryId: 1, date: fixedDate, values: [EntryValueDTO(fieldId: 10, value: "15")])
+        api.createResult = .success(added)
+        api.duringFetchEntries = {
+            viewModel.quickAddValue = "15"
+            _ = await viewModel.quickAdd()
+            // From here on the server's list holds it.
+            api.entriesResult = .success([added])
+        }
+
+        await viewModel.load()
+
+        XCTAssertEqual(viewModel.entries, [added])
+        XCTAssertEqual(api.fetchedCategoryFilters.count, 3, "one read more, and no endless ones")
+    }
+
+    func testTheValuesOfADeletedFieldLeaveTheRecordsAndTheOpenForm() async {
+        let fields = [makeField(id: 10, name: "Quantity", order: 0), makeField(id: 11, name: "Where", order: 1)]
+        let api = MockCategoryDetailAPI()
+        let changes = CategoryChanges()
+        let entry = makeEntry(id: 1, categoryId: 1, date: fixedDate, values: [
+            EntryValueDTO(fieldId: 10, value: "20"), EntryValueDTO(fieldId: 11, value: "дом"),
+        ])
+        api.entriesResult = .success([entry])
+        let viewModel = CategoryDetailViewModel(
+            category: makeCategory(id: 1, name: "Crunches", fields: fields), apiProvider: { api }, changes: changes
+        )
+        await viewModel.load()
+        viewModel.beginEditing(entry)
+        changes.announce(makeCategory(id: 1, name: "Crunches", fields: [fields[0]]))
+        XCTAssertEqual(viewModel.entries.first?.values.map(\.fieldId), [10])
+        XCTAssertEqual(viewModel.editDraft?.values, [10: "20"])
+    }
+
+    func testAQuickAddRefusesWhatTheFieldCannotHold() async {
+        let category = makeCategory(id: 1, name: "Crunches", fields: [makeField(id: 10, name: "Quantity", order: 0)])
+        let api = MockCategoryDetailAPI()
+        let viewModel = makeViewModel(category: category, api: api)
+        await viewModel.load()
+        viewModel.quickAddValue = "много"
+        XCTAssertFalse(viewModel.canQuickAdd)
+        let added = await viewModel.quickAdd()
+        XCTAssertFalse(added)
+        XCTAssertTrue(api.createdPayloads.isEmpty)
     }
 
     func testLinePointsApplyPeriodThenMode() async {

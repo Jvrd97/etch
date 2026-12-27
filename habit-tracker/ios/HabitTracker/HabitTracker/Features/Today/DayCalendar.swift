@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/333
+// summary: PHASE-03/333 — the month lets many days be chosen and puts a dot under the marked ones
 // [review:need-review] PHASE-03/294
 // summary: the month grid of the day picker for the relapse date — pure over `yyyy-MM-dd` strings (Monday first, no locale and no time zone), and the SwiftUI month view on top of it with the days after the maximum day switched off
 import SwiftUI
@@ -46,22 +48,30 @@ enum DayCalendar {
     }
 }
 
-/// A month at a time, tap a day to choose it. Days after `maxDay` are off: a relapse is not recorded ahead.
+/// A month at a time, a tap reports the day. Days after `maxDay` are off: nothing is marked ahead.
 struct DayCalendarPicker: View {
-    @Binding var selection: String
+    let selected: Set<String>
+    /// Days with a dot under the number: they hold a mark already.
+    let marked: Set<String>
+    let markColor: Color
     let maxDay: String
+    let onTap: (String) -> Void
     @State private var shownMonth: String
 
-    init(selection: Binding<String>, maxDay: String) {
-        _selection = selection
+    init(selected: Set<String>, marked: Set<String>, markColor: Color, maxDay: String, onTap: @escaping (String) -> Void) {
+        self.selected = selected
+        self.marked = marked
+        self.markColor = markColor
         self.maxDay = maxDay
-        _shownMonth = State(initialValue: DayCalendar.month(containing: selection.wrappedValue).firstDay)
+        self.onTap = onTap
+        _shownMonth = State(initialValue: DayCalendar.month(containing: selected.max() ?? maxDay).firstDay)
     }
 
     private static let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: 7)
 
     var body: some View {
         let month = DayCalendar.month(containing: shownMonth)
+        let isLastMonth = DayCalendar.firstDay(ofMonthAfter: shownMonth) > maxDay
         VStack(spacing: DS.Spacing.sm) {
             HStack {
                 Button { shownMonth = DayCalendar.firstDay(ofMonthAfter: shownMonth, by: -1) } label: {
@@ -74,9 +84,11 @@ struct DayCalendarPicker: View {
                     .foregroundStyle(DS.Palette.textPrimary)
                 Spacer()
                 Button { shownMonth = DayCalendar.firstDay(ofMonthAfter: shownMonth) } label: {
-                    Image(systemName: "chevron.right").frame(width: 44, height: 44)
+                    Image(systemName: "chevron.right")
+                        .foregroundStyle(isLastMonth ? DS.Palette.textDisabled : DS.Palette.lime)
+                        .frame(width: 44, height: 44)
                 }
-                .disabled(DayCalendar.firstDay(ofMonthAfter: shownMonth) > maxDay)
+                .disabled(isLastMonth)
                 .accessibilityLabel("Следующий месяц")
             }
             .foregroundStyle(DS.Palette.lime)
@@ -95,27 +107,35 @@ struct DayCalendarPicker: View {
                     }
                 }
             }
+            // The cells keep their size, so a larger number would run into its dot.
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         }
     }
 
     private func dayButton(_ day: String) -> some View {
-        let isSelected = day == selection
+        let isSelected = selected.contains(day)
+        let isMarked = marked.contains(day)
         let number = day.split(separator: "-").last.flatMap { Int($0) } ?? 0
-        return Button {
-            selection = day
-        } label: {
+        return Button { onTap(day) } label: {
             Text("\(number)")
                 .font(DS.Typography.body)
                 .monospacedDigit()
                 .foregroundStyle(isSelected ? Color.black : DS.Palette.textPrimary)
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .background(Circle().fill(isSelected ? DS.Palette.lime : Color.clear).padding(2))
+                .overlay(alignment: .bottom) {
+                    if isMarked {
+                        Circle().fill(isSelected ? Color.black : markColor).frame(width: 5, height: 5).padding(.bottom, 6)
+                    }
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(day > maxDay)
         .opacity(day > maxDay ? 0.3 : 1)
         .accessibilityLabel(RelapseAnalysis.formatDay(day))
+        .accessibilityValue(isMarked ? "уже отмечен" : "")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("daycalendar.\(day)")
     }
 }

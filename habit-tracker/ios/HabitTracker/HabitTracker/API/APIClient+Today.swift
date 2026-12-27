@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/333
+// summary: PHASE-03/333 — the relapse history reads the records of its category too
 // [review:need-review] PHASE-01/210, PHASE-03/225, PHASE-03/294
 // summary: PHASE-03/294 — a relapse may carry the day it happened on; the table read of the last 30 days is part of the Today surface (it orders the cards by use)
 // summary: Today endpoints beyond TodayAPI — the quick-mark directory, one tap under an Idempotency-Key, undo, the sets of a day; the avoid streaks of all categories in one request, a one-tap relapse, the relapse history; entry patch/delete for the day list; an entry create under a key, so a save that goes offline replays as the same request
@@ -42,6 +44,8 @@ extension TodayScreenAPI {
 /// The relapse history screen of one avoid category.
 protocol RelapseHistoryAPI {
     func fetchRelapseHistory(categoryId: Int) async throws -> RelapseHistoryDTO
+    /// The records behind the relapse days: what was written about them.
+    func fetchEntries(categoryId: Int?) async throws -> [EntryDTO]
 }
 
 extension APIClient: QuickMarksAPI, TodayScreenAPI, RelapseHistoryAPI {

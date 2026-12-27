@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/335
+// summary: PHASE-03/335 — the pencil row names the fields of the habit and opens their editor; the rows follow the changed fields
 // [review:need-review] PHASE-01/210
 // summary: the day of one category behind a Today card, with its earlier days under it as a history — the quick-mark sets of the day (when a button answers for the category) above the day's records, a record deleted by swipe, a new record through the quick-entry sheet, and the buttons' totals re-read after anything that changed them
 // [review:need-review] PHASE-03/327 — the first row opens the chart of the category
@@ -15,21 +17,31 @@ struct TodayDaySheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var adding = false
     @State private var editing: EntryDTO?
+    @State private var editsFields = false
+    @State private var marksDays = false
     /// Earlier days of the category; nil until the read answers or when it fails.
     @State private var history: [HistoryDay]?
     @State private var historyLoaded = false
+    @State private var detent = PresentationDetent.medium
 
     private var entries: [EntryDTO] {
         viewModel.entries(forCategory: target.categoryID)
     }
 
+    /// The category as it is now: the pencil may have changed its fields since the sheet opened.
+    private var category: CategoryDTO? {
+        target.category.map { viewModel.category(id: $0.id) ?? $0 }
+    }
+
     var body: some View {
         NavigationStack {
             List {
-                if let category = target.category {
+                if let category {
                     Section {
                         NavigationLink {
                             CategoryDetailView(viewModel: .live(category: category))
+                                // In half a sheet the chart lies under the edge.
+                                .onAppear { detent = .large }
                         } label: {
                             HStack(spacing: DS.Spacing.md) {
                                 Label("График", systemImage: "chart.bar.xaxis")
@@ -39,6 +51,28 @@ struct TodayDaySheet: View {
                             }
                         }
                         .accessibilityIdentifier("today.day.chart")
+                        Button { editsFields = true } label: {
+                            HStack(spacing: DS.Spacing.md) {
+                                Label("Поля", systemImage: "pencil")
+                                    .foregroundStyle(DS.Palette.lime)
+                                Text(fieldNames(category))
+                                    .font(DS.Typography.caption)
+                                    .foregroundStyle(DS.Palette.textSecondary)
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity, alignment: .trailing)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("today.day.fields")
+                        Button { marksDays = true } label: {
+                            Label("Отметить другие дни", systemImage: "calendar.badge.plus")
+                                .foregroundStyle(DS.Palette.lime)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("today.day.mark")
                     }
                     .listRowBackground(DS.Palette.card)
                 }
@@ -85,23 +119,35 @@ struct TodayDaySheet: View {
                 // A record added by hand moves the day's total the buttons show.
                 Task { await quickMarks.load() }
             }) {
-                if let category = target.category {
+                if let category {
                     QuickEntrySheet(category: category, viewModel: viewModel)
                 }
             }
+            .sheet(isPresented: $editsFields) {
+                if let category {
+                    FieldsEditorSheet(viewModel: .live(category: category))
+                }
+            }
+            .sheet(isPresented: $marksDays) {
+                if let category {
+                    MarkDaysSheet(viewModel: .live(category: category)) { Task { await loadHistory() } }
+                }
+            }
             .sheet(item: $editing) { entry in
-                if let category = target.category {
+                if let category {
                     TodayEntryEditSheet(entry: entry, category: category, viewModel: viewModel)
                 }
             }
             .onAppear { viewModel.saveErrorMessage = nil }
-            .task {
-                history = await viewModel.historyDays(forCategory: target.categoryID)
-                historyLoaded = true
-            }
+            .task { await loadHistory() }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.medium, .large], selection: $detent)
         .presentationDragIndicator(.visible)
+    }
+
+    private func loadHistory() async {
+        history = await viewModel.historyDays(forCategory: target.categoryID)
+        historyLoaded = true
     }
 
     /// The days before today, each under its date; a failed read and an empty history say so.
@@ -109,7 +155,7 @@ struct TodayDaySheet: View {
     private var historySections: some View {
         if let days = history, !days.isEmpty {
             ForEach(days) { day in
-                Section(day.date) {
+                Section(DayFormat.title(of: day.date)) {
                     ForEach(day.entries) { entry in
                         entryRow(entry)
                             .listRowBackground(DS.Palette.card)
@@ -139,9 +185,13 @@ struct TodayDaySheet: View {
         }
     }
 
+    private func fieldNames(_ category: CategoryDTO) -> String {
+        category.fields.isEmpty ? "пока нет" : category.orderedFields.map(\.name).joined(separator: ", ")
+    }
+
     private func entryRow(_ entry: EntryDTO) -> some View {
         HStack(spacing: DS.Spacing.md) {
-            Text(EntrySummary.line(for: entry, category: target.category))
+            Text(EntrySummary.line(for: entry, category: category))
                 .foregroundStyle(DS.Palette.textPrimary)
                 .lineLimit(2)
             Spacer()

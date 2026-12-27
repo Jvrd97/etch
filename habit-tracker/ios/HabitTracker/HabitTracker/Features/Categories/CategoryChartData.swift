@@ -1,5 +1,7 @@
 // [review:need-review] PHASE-01/36-ios-category-charts
 // [review:need-review] PHASE-03/327 — period and mode labels in Russian
+// [review:need-review] PHASE-03/332, PHASE-03/336
+// summary: PHASE-03/332 — a category has metrics (each number, each kind of time, the ticks) and shows one at a time, so a tick field no longer hides the numbers; a duration is charted in minutes; PHASE-03/336 — a day of the table can be replaced by the records on the phone
 // summary: pure category-chart helpers (parity with web chart-data/chart-utils) — series/axes/units, cell parsing, per-day points, period slicing, cumulative folding, checklist "X of N" bars, per-field streaks
 import Foundation
 
@@ -48,6 +50,53 @@ enum ChartMode: String, CaseIterable, Identifiable {
     }
 }
 
+/// What a chartable field measures: how its axis is worded and whether its days add up.
+enum ChartValueKind: Equatable {
+    /// A plain number.
+    case amount
+    /// Time spent, in minutes.
+    case minutes
+    /// A time of day, in minutes since midnight: two of them have no sum.
+    case clock
+
+    var addsUp: Bool { self != .clock }
+
+    /// «40», «45 мин», «07:30».
+    func label(_ value: Double) -> String {
+        switch self {
+        case .amount:
+            return ValueText.number(value)
+        case .minutes:
+            return "\(ValueText.number(value)) мин"
+        case .clock:
+            let total = max(0, Int(value.rounded()))
+            return String(format: "%02d:%02d", total / 60, total % 60)
+        }
+    }
+}
+
+/// One thing the chart of a category can show. They are shown one at a time: a number and a tick have no
+/// common scale.
+enum ChartMetric: Identifiable, Equatable {
+    case field(ChartSeries)
+    /// How many of the category's boxes were ticked, out of `total`.
+    case marks(title: String, total: Int)
+
+    var id: String {
+        switch self {
+        case .field(let series): return "field-\(series.fieldId)"
+        case .marks: return "marks"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .field(let series): return series.name
+        case .marks(let title, _): return title
+        }
+    }
+}
+
 /// Which Y axis a series is drawn against (two axes max, per web #20).
 enum ChartAxis: Equatable {
     case left
@@ -61,6 +110,7 @@ struct ChartSeries: Identifiable, Equatable {
     let unit: String
     let axis: ChartAxis
     let colorHex: String
+    var kind: ChartValueKind = .amount
 
     var id: Int { fieldId }
 }
@@ -94,7 +144,8 @@ enum CategoryChart {
         "#69E76A", // green
     ]
 
-    private static let timeUnit = "min"
+    private static let timeUnit = "мин"
+    private static let marksTitle = "Отметки"
     private static let minutesPerHour = 60.0
     private static let secondsPerMinute = 60.0
     private static let trueValue = "true"
@@ -103,10 +154,20 @@ enum CategoryChart {
 
     // MARK: - Line series
 
-    /// Fields that can be plotted as lines (number/time), in field order.
+    /// What the field measures on a chart, or nil for a field with nothing to plot as a line.
+    static func kind(of type: FieldTypeDTO) -> ChartValueKind? {
+        switch type {
+        case .number: return .amount
+        case .duration: return .minutes
+        case .time: return .clock
+        case .text, .boolean, .date, .datetime, .select, .unknown: return nil
+        }
+    }
+
+    /// Fields that can be plotted as lines (a number, time spent, a time of day), in field order.
     static func chartableFields(_ fields: [FieldDTO]) -> [FieldDTO] {
         fields
-            .filter { $0.fieldType == .number || $0.fieldType == .time }
+            .filter { kind(of: $0.fieldType) != nil }
             .sorted { ($0.order, $0.id) < ($1.order, $1.id) }
     }
 
@@ -117,10 +178,42 @@ enum CategoryChart {
             .sorted { ($0.order, $0.id) < ($1.order, $1.id) }
     }
 
+    /// Everything the chart of a category can show: its lines in field order, then its ticks. A checklist
+    /// is a list of boxes first, so its ticks lead.
+    static func metrics(of category: CategoryDTO) -> [ChartMetric] {
+        let lines = buildSeries(category.fields).map(ChartMetric.field)
+        let boxes = booleanFields(category.fields)
+        guard !boxes.isEmpty else { return lines }
+        let marks = ChartMetric.marks(title: boxes.count == 1 ? boxes[0].name : marksTitle, total: boxes.count)
+        return category.isChecklist ? [marks] + lines : lines + [marks]
+    }
+
+    /// The metric to open with: the first one with something recorded, else the first.
+    static func firstMetric(
+        of metrics: [ChartMetric], days: [TableDayDTO], category: CategoryDTO
+    ) -> ChartMetric? {
+        let filled = metrics.first { metric in
+            switch metric {
+            case .field(let series):
+                guard let field = category.fields.first(where: { $0.id == series.fieldId }) else { return false }
+                return days.contains { day in
+                    day.cells.contains {
+                        $0.categoryId == category.id && $0.fieldId == field.id
+                            && parseCellValue(fieldType: field.fieldType, raw: $0.aggregatedValue) != nil
+                    }
+                }
+            case .marks:
+                return buildChecklistBarData(days: days, categoryId: category.id, fields: category.fields)
+                    .contains { $0.done > 0 }
+            }
+        }
+        return filled ?? metrics.first
+    }
+
     /// Unit label: time fields are minutes; number fields use a trailing
     /// "(unit)" from the name if present, otherwise the whole name.
     private static func fieldUnit(_ field: FieldDTO) -> String {
-        if field.fieldType == .time { return timeUnit }
+        if field.fieldType == .time || field.fieldType == .duration { return timeUnit }
         if let range = field.name.range(of: #"\(([^)]+)\)\s*$"#, options: .regularExpression) {
             let matched = field.name[range]
             let inner = matched
@@ -145,18 +238,19 @@ enum CategoryChart {
                 name: field.name,
                 unit: unit,
                 axis: unit == leftUnit ? .left : .right,
-                colorHex: seriesColors[index % seriesColors.count]
+                colorHex: seriesColors[index % seriesColors.count],
+                kind: kind(of: field.fieldType) ?? .amount
             )
         }
     }
 
-    /// Parse an aggregated cell value into a plottable number (time -> minutes).
+    /// Parse an aggregated cell value into a plottable number (time and seconds -> minutes).
     static func parseCellValue(fieldType: FieldTypeDTO, raw: String?) -> Double? {
         guard let raw else { return nil }
-        if fieldType == .number {
+        if fieldType == .number || fieldType == .duration {
             let trimmed = raw.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty, let value = Double(trimmed) else { return nil }
-            return value.isFinite ? value : nil
+            guard !trimmed.isEmpty, let value = Double(trimmed), value.isFinite else { return nil }
+            return fieldType == .duration ? value / secondsPerMinute : value
         }
         // time: HH:MM[:SS]
         guard let match = raw.range(of: #"^(\d{1,2}):(\d{2})(:(\d{2}))?$"#, options: .regularExpression),

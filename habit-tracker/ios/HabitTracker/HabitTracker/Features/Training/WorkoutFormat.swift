@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/334
+// summary: PHASE-03/334 — refused credentials of the model are said as «AI отключён», not as «try again»
 // [review:need-review] PHASE-03/328
 // summary: the words of the workout — a line of an exercise, the state of the day on the card, errors by status code — and the editable draft of a plan with its checks
 import Foundation
@@ -79,7 +81,7 @@ enum WorkoutFormat {
         case .unexpectedStatus(409): return "План на этот день уже принят. Его можно изменить руками."
         case .unexpectedStatus(422): return "Сервер не принял план: одно из упражнений сегодня закрыто или в нём пустое поле."
         case .unexpectedStatus(502): return "AI ответил неудачно. Попробуйте ещё раз."
-        case .unexpectedStatus(503): return "AI на сервере сейчас выключен. План можно составить самому."
+        case .unexpectedStatus(503): return "AI отключён: у сервера нет доступа к модели. План можно составить самому."
         case .unexpectedStatus(404): return "На этот день плана нет."
         default: return error.userMessage
         }

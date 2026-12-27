@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/335
+// summary: PHASE-03/335 — a category update may carry the whole set of fields; a field knows its unit, a category its primary field
 // [review:need-review] PHASE-01/08-ios-entries-crud, PHASE-01/38-ios-avoid-streaks, PHASE-01/37-ios-insights, PHASE-01/12-ios-offline-queue, PHASE-03/294
 // summary: PHASE-03/294 — FieldDTO.quickSteps (the configured quick-add steps, additive)
 // summary: Codable DTOs mirroring backend schemas — FieldTypeDTO, checklist upsert, category/field write payloads, entry notes + update payload; category streakMode + CategoryStreakDTO; AI insight request/report/list-item; EntryDTO.isPending marks offline-queued optimistic rows
@@ -20,6 +22,8 @@ struct CategoryDTO: Codable, Identifiable, Equatable {
     let streakMode: String
     let isActive: Bool
     let fields: [FieldDTO]
+    /// The field the server treats as the main one; nil when it picks by order.
+    var primaryFieldId: Int? = nil
 
     /// `streakMode` is defaulted for call-site convenience only. Decoding still
     /// requires the key: the backend always serializes streak_mode (Pydantic
@@ -32,7 +36,8 @@ struct CategoryDTO: Codable, Identifiable, Equatable {
         displayMode: String,
         streakMode: String = CategoryDTO.buildStreakMode,
         isActive: Bool,
-        fields: [FieldDTO]
+        fields: [FieldDTO],
+        primaryFieldId: Int? = nil
     ) {
         self.id = id
         self.name = name
@@ -42,6 +47,7 @@ struct CategoryDTO: Codable, Identifiable, Equatable {
         self.streakMode = streakMode
         self.isActive = isActive
         self.fields = fields
+        self.primaryFieldId = primaryFieldId
     }
 
     /// Checklist categories save via idempotent `PUT /entries/checklist`, not generic POST.
@@ -53,6 +59,11 @@ struct CategoryDTO: Codable, Identifiable, Equatable {
     /// running tally; the streak numbers come from `GET /categories/{id}/streak`.
     var isAvoid: Bool {
         streakMode == Self.avoidStreakMode
+    }
+
+    /// The fields in the order every screen shows them.
+    var orderedFields: [FieldDTO] {
+        fields.sorted { ($0.order, $0.id) < ($1.order, $1.id) }
     }
 }
 
@@ -124,6 +135,22 @@ struct FieldDTO: Codable, Identifiable, Equatable {
     let order: Int
     /// Steps of the quick-add buttons (`quick_steps`); nil when none are configured.
     var quickSteps: [Double]? = nil
+    /// The unit written after a number («мл»); nil when the field has none.
+    var unit: String? = nil
+}
+
+/// A field inside `CategoryUpdateDTO.fields`: with an id it is changed in place and keeps its history,
+/// without one it is created. Every property is written as given, so a field goes back whole.
+struct FieldUpsertDTO: Codable, Equatable {
+    let id: Int?
+    let name: String
+    let fieldType: FieldTypeDTO
+    let isRequired: Bool
+    let defaultValue: String?
+    let options: String?
+    let order: Int
+    let unit: String?
+    let quickSteps: [Double]?
 }
 
 /// Single field value inside an entry; also used as the create payload item.
@@ -216,6 +243,10 @@ struct CategoryUpdateDTO: Codable, Equatable {
     let color: String?
     let icon: String?
     let displayMode: String?
+    /// The whole wanted set of fields: a field left out is deleted together with its values. Nil leaves
+    /// the fields alone.
+    var fields: [FieldUpsertDTO]? = nil
+    var primaryFieldId: Int? = nil
 }
 
 /// Category metadata for the table view, as returned by `GET /api/v1/table`.

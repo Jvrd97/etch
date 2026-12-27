@@ -1,5 +1,8 @@
+// [review:need-review] PHASE-03/335
+// summary: PHASE-03/335 — a category whose fields were edited takes the place of the one in the list
 // [review:need-review] PHASE-01/07-ios-categories-crud, PHASE-01/208
 // summary: Categories screen state — list load, draft validation (empty name, select w/o options), create/update/delete
+import Combine
 import Foundation
 
 /// A field being edited in the category form. `options` is the raw list the user
@@ -88,11 +91,19 @@ final class CategoriesViewModel: ObservableObject {
     static let selectFieldType = "select"
 
     private let apiProvider: () -> CategoriesAPI?
+    private var subscription: AnyCancellable?
 
     /// Primary init: the provider is re-evaluated on every call, so Settings
     /// changes (server address / API key) take effect without an app restart.
-    init(apiProvider: @escaping () -> CategoriesAPI?) {
+    init(apiProvider: @escaping () -> CategoriesAPI?, changes: CategoryChanges? = nil) {
         self.apiProvider = apiProvider
+        subscription = (changes ?? .shared).changed
+            .sink { [weak self] changed in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.categories = self.categories.map { $0.id == changed.id ? changed : $0 }
+                }
+            }
     }
 
     /// Convenience init with a fixed API (used by unit tests).

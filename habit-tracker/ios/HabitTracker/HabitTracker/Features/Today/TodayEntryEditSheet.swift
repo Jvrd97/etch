@@ -1,20 +1,22 @@
+// [review:need-review] PHASE-03/335, PHASE-03/339
+// summary: PHASE-03/335, PHASE-03/339 — the pencil opens the fields of the habit; every kind of field has its own input, a time with wheels
 // [review:need-review] PHASE-03/318
 // summary: the quick edit of a record of today behind its row in the card's sheet — the first number field takes the keyboard at once, a yes/no field is a switch, Save closes the sheet and the row shows the new values while the PATCH goes out behind
 import SwiftUI
 
 struct TodayEntryEditSheet: View {
     let entry: EntryDTO
-    let category: CategoryDTO
+    private let opened: CategoryDTO
     @ObservedObject var viewModel: TodayViewModel
 
     @Environment(\.dismiss) private var dismiss
     @State private var values: [Int: String]
     @State private var notes: String
-    @FocusState private var focusedField: Int?
+    @State private var editsFields = false
 
     init(entry: EntryDTO, category: CategoryDTO, viewModel: TodayViewModel) {
         self.entry = entry
-        self.category = category
+        opened = category
         self.viewModel = viewModel
         _values = State(initialValue: Dictionary(
             entry.values.map { ($0.fieldId, $0.value ?? "") }, uniquingKeysWith: { _, last in last }
@@ -22,11 +24,14 @@ struct TodayEntryEditSheet: View {
         _notes = State(initialValue: entry.notes ?? "")
     }
 
-    private var fields: [FieldDTO] {
-        category.fields.sorted { ($0.order, $0.id) < ($1.order, $1.id) }
-    }
+    /// The category as it is now: its fields may have been changed while the sheet is open.
+    private var category: CategoryDTO { viewModel.category(id: opened.id) ?? opened }
 
-    /// Nil while a number field holds no number: Save stays off instead of sending what the server refuses.
+    private var fields: [FieldDTO] { category.orderedFields }
+
+    private var firstNumber: Int? { opened.orderedFields.first { $0.fieldType == .number }?.id }
+
+    /// Nil while a field holds what its kind cannot be: Save stays off instead of sending what the server refuses.
     private var edited: [EntryValueDTO]? {
         TodayViewModel.editedValues(values, original: entry.values, fields: fields)
     }
@@ -36,11 +41,17 @@ struct TodayEntryEditSheet: View {
             Form {
                 Section {
                     ForEach(fields) { field in
-                        fieldRow(field)
+                        FieldInput(
+                            field: field,
+                            value: Binding(get: { values[field.id] ?? "" }, set: { values[field.id] = $0 }),
+                            showsWheels: false, takesFocus: field.id == firstNumber, day: entry.entryDate
+                        )
                     }
                     TextField("Заметка", text: $notes, axis: .vertical)
                         .lineLimit(1...4)
                         .accessibilityIdentifier("entryedit.notes")
+                } header: {
+                    FieldsHeader { editsFields = true }
                 }
                 .listRowBackground(DS.Palette.card)
             }
@@ -58,34 +69,12 @@ struct TodayEntryEditSheet: View {
                         .accessibilityIdentifier("entryedit.save")
                 }
             }
-            .onAppear {
-                focusedField = fields.first { $0.fieldType == .number }?.id
+            .sheet(isPresented: $editsFields) {
+                FieldsEditorSheet(viewModel: .live(category: category))
             }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-    }
-
-    @ViewBuilder
-    private func fieldRow(_ field: FieldDTO) -> some View {
-        switch field.fieldType {
-        case .boolean:
-            Toggle(field.name, isOn: Binding(
-                get: { values[field.id] == "true" },
-                set: { values[field.id] = $0 ? "true" : "false" }
-            ))
-        default:
-            LabeledContent(field.name) {
-                TextField("—", text: Binding(
-                    get: { values[field.id] ?? "" },
-                    set: { values[field.id] = $0 }
-                ))
-                .multilineTextAlignment(.trailing)
-                .keyboardType(field.fieldType == .number ? .decimalPad : .default)
-                .focused($focusedField, equals: field.id)
-                .accessibilityIdentifier("entryedit.field.\(field.id)")
-            }
-        }
     }
 
     /// The sheet closes at once; the row in the card's sheet already shows the edit, a refusal comes back there.

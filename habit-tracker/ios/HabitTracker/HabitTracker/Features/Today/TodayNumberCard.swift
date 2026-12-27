@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/336
+// summary: PHASE-03/336 — the order of the cards waits while a number is typed
 // [review:need-review] PHASE-03/294
 // [review:need-review] PHASE-03/327 — the icon tile, the total under the name, two weeks of bars that open the chart
 // summary: the Today card of a category counted in one number, laid out as on the web — the name opens the history, an input takes any amount, the step buttons adjust it, the plus records it (an empty input records the step, or one)
@@ -43,6 +45,9 @@ struct TodayNumberCard: View {
                 inputRow
             }
         }
+        // A card must not leave from under the finger that types into it.
+        .onChange(of: focused) { viewModel.setTyping(focused, in: category.id) }
+        .onDisappear { viewModel.setTyping(false, in: category.id) }
     }
 
     /// Everything above the input opens the history; the input row has taps of its own.
@@ -99,6 +104,7 @@ struct TodayNumberCard: View {
         return Button {
             let current = Double(draft.replacingOccurrences(of: ",", with: ".")) ?? 0
             draft = TodayQuickAdd.formatAmount(current + amount)
+            viewModel.touchCard()
         } label: {
             Text(label)
                 .font(DS.Typography.caption)

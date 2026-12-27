@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/339
+// summary: PHASE-03/339 — a duration keeps its seconds («1 мин 5 с»), a date with a time shows the clock
 // [review:need-review] PHASE-03/327
 // summary: a stored value as a person reads it — a comma in numbers, «да»/«нет», hours and minutes — and a day of a list as «27 дек, вс» (with the year when it is not this one); one place for the table, the history and the buttons
 import Foundation
@@ -18,12 +20,15 @@ enum ValueText {
         case .boolean:
             return PlanFactLogic.isTrue(raw) ? "да" : "нет"
         case .duration:
-            return Double(raw).map { PlanFactLogic.durationText(seconds: $0) } ?? raw
+            return Double(raw).map(FieldInputValue.durationText) ?? raw
         case .number:
             return Double(raw).map(number) ?? raw
         case .date:
             return DayFormat.isDay(raw) ? DayFormat.title(of: raw) : raw
-        case .text, .datetime, .time, .select, .unknown:
+        case .datetime:
+            let parts = raw.split(separator: "T").map(String.init)
+            return parts.count == 2 && DayFormat.isDay(parts[0]) ? String(parts[1].prefix(5)) : raw
+        case .text, .time, .select, .unknown:
             return raw
         }
     }

@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/336
+// summary: PHASE-03/336 — the motion of a card that takes a new place in a list
 // [review:need-review] PHASE-01/32-ios-lime-tech-design-pass
 // [review:need-review] PHASE-03/327
 // summary: PHASE-03/327 — the owner's lime of the summary mock-up everywhere, calmer surfaces with a lit upper edge instead of a hard outline, a type ramp that follows the system text size, and four shared pieces: section header, icon tile, progress ring, tinted chip
@@ -66,6 +68,8 @@ enum DS {
     enum Motion {
         static let cardLift = Animation.spring(response: 0.3, dampingFraction: 0.7)
         static let sheet = Animation.spring(response: 0.45, dampingFraction: 0.8)
+        /// A card taking a new place in a list: slow enough for the eye to follow it past the others.
+        static let reorder = Animation.spring(response: 0.6, dampingFraction: 0.82)
     }
 }
 

@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/334
+// summary: PHASE-03/334 — refused credentials of the model are said as «AI отключён», not as «try again»
 // [review:need-review] PHASE-03/229, PHASE-03/243, PHASE-03/261, PHASE-03/262, PHASE-03/244
 // summary: pure vocabulary of the Week screen — minutes as hours, signed changes with a real minus, Russian plurals, dates cut by hand, the note under an unfinished week (which week runs now, decided by the calendar and not by the server's «as of», and whether a cached answer's week has since ended), the outcome of a day by the server's flags, health values by unit, the emptiness test mirrored from the server, and error texts by HTTP status (a slow model is not a missing network)
 import Foundation
@@ -308,7 +310,7 @@ enum WeekFormat {
     static let adviceNeedsNetwork = "Совет пишется на сервере: нужна сеть. Проверьте соединение и повторите."
     static let adviceFallback = "Не удалось написать совет."
     static let adviceModelFailed = "Модель не ответила или совет не прошёл проверку. Повторите позже."
-    static let adviceModelOff = "Совет от ИИ выключен: на сервере не настроена модель."
+    static let adviceModelOff = "Совет от ИИ выключен: у сервера нет доступа к модели."
     static let supplementsFewDays = "Данных мало: добавки планировались меньше трёх дней."
 
     /// The advice's refusals by HTTP status; 422 is not here — it is «данных мало», not a failure.
@@ -343,7 +345,7 @@ enum WeekFormat {
         switch error {
         case .unexpectedStatus(422): return "В этой неделе нет данных для итога."
         case .unexpectedStatus(502): return "Модель не ответила. Повторите позже."
-        case .unexpectedStatus(503): return "Итог от ИИ выключен: на сервере не настроена модель."
+        case .unexpectedStatus(503): return "Итог от ИИ выключен: у сервера нет доступа к модели."
         case .unauthorized, .invalidBaseURL: return message(for: error)
         case .timeout, .transport, .unexpectedStatus, .invalidResponse: return narrativeFallback
         }

@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/336
+// summary: PHASE-03/336 — the bars grow and shrink to a new value instead of jumping
 // [review:need-review] PHASE-03/327
 // summary: a row of small bars, one per day, today in full lime; a day without a record is a dot on the floor; hidden from VoiceOver, the button or card around it speaks
 import SwiftUI
@@ -5,6 +7,8 @@ import SwiftUI
 struct SparkBars: View {
     let values: [Double?]
     var spacing: CGFloat = 2
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let minBar: CGFloat = 3
     private static let pastOpacity = 0.42
@@ -31,6 +35,7 @@ struct SparkBars: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .animation(reduceMotion ? nil : DS.Motion.sheet, value: fractions)
         }
         .accessibilityHidden(true)
     }

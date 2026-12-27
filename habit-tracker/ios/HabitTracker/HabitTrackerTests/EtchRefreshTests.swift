@@ -1,3 +1,4 @@
+// [review:need-review] PHASE-03/336
 // [review:need-review] PHASE-03/327
 // summary: tests of the refresh — the progress of the day, the words of the date, one number per day out of the table, bars, the charts overview (one read for every period, none on the way back from a chart), the bars of Today cards, and the groups of More
 import XCTest
@@ -91,9 +92,11 @@ final class TrendTableTests: XCTestCase {
     }
 
     func testCaptions() {
-        XCTAssertEqual(TrendText.caption([2.5, nil, 4], showsAverage: true), "2 из 3 дней · в среднем 3,3")
-        XCTAssertEqual(TrendText.caption([1, nil], showsAverage: false), "1 из 2 дней")
-        XCTAssertEqual(TrendText.caption([nil, nil], showsAverage: true), "нет записей")
+        XCTAssertEqual(TrendText.caption([2.5, nil, 4], average: .number), "2 из 3 дней · в среднем 3,3")
+        XCTAssertEqual(TrendText.caption([1, nil], average: .none), "1 из 2 дней")
+        XCTAssertEqual(TrendText.caption([2, nil, 2.4], average: .minutes), "2 из 3 дней · в среднем 2 мин 12 с")
+        XCTAssertEqual(TrendText.caption([443.3], average: .minutes), "1 из 1 дней · в среднем 7 ч 23 мин")
+        XCTAssertEqual(TrendText.caption([nil, nil], average: .number), "нет записей")
         XCTAssertEqual(TrendText.number(40), "40")
     }
 
@@ -140,6 +143,14 @@ final class ChartsViewModelTests: XCTestCase {
         XCTAssertEqual(model.rows[0].values.count, 7)
         XCTAssertEqual(model.rows[0].caption, "1 из 7 дней · в среднем 1")
         XCTAssertEqual(api.tableReads.count, 1)
+    }
+
+    /// The chart of a sleep habit takes its first time field: 23:10 has no average, the hours slept beside it do.
+    func testAnAverageIsSaidOfTheFieldThatIsDrawn() {
+        XCTAssertEqual(TrendTable.average(of: category(1, "Сон", fields: [field(1, .time), field(2, .duration)])), .none)
+        XCTAssertEqual(TrendTable.average(of: category(1, "Планка", fields: [field(1, .duration)])), .minutes)
+        XCTAssertEqual(TrendTable.average(of: category(1, "Бег", fields: [field(1, .time), field(2, .number)])), .number)
+        XCTAssertEqual(TrendTable.average(of: category(1, "Йога", fields: [field(1, .boolean)])), .none)
     }
 
     func testAFailedFirstReadSaysSoAndALaterOneKeepsTheRows() async {
@@ -197,6 +208,8 @@ final class TodayBarsTests: XCTestCase {
     private func makeScreen(_ api: MockTodayAPI, store: CacheStore = InMemoryCacheStore()) -> TodayViewModel {
         api.categoriesResult = .success([water])
         api.tableResult = .success(TableResponseDTO(categories: [], days: [day("2026-12-27", [cell(1, 1, "2")])]))
+        // Today's bar is the records on the phone, whatever the table said when it was read.
+        api.entriesResult = .success([entry(1, ["2"])])
         return TodayViewModel(
             apiProvider: { api }, cacheStore: store, timeZone: TimeZone(identifier: "UTC")!, now: { [noon] in noon },
             usageReadLimit: .milliseconds(20)

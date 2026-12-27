@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/335, PHASE-03/339
+// summary: PHASE-03/335, PHASE-03/339 — the pencil opens the fields; the quick add takes a time on wheels as well as typed
 // [review:need-review] PHASE-01/36-ios-category-charts
 // [review:need-review] PHASE-03/327 — reached from Today in one tap; words in Russian, dates as people say them
 // summary: Category detail screen — header, quick-add, Swift Charts section (CategoryChartView), date-sectioned history; edit form reuses the shared generic EntryEditView
@@ -6,6 +8,8 @@ import SwiftUI
 struct CategoryDetailView: View {
     @StateObject private var viewModel: CategoryDetailViewModel
     @State private var pendingDeletion: EntryDTO?
+    @State private var editsFields = false
+    @State private var marksDays = false
 
     init(viewModel: CategoryDetailViewModel) {
         _viewModel = StateObject(wrappedValue: viewModel)
@@ -16,7 +20,27 @@ struct CategoryDetailView: View {
             .navigationTitle(viewModel.category.name)
             .navigationBarTitleDisplayMode(.inline)
             .dsScreenBackground()
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { editsFields = true } label: {
+                        Label("Изменить поля", systemImage: "pencil")
+                    }
+                    .accessibilityIdentifier("category.fields")
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button { marksDays = true } label: {
+                        Label("Отметить дни", systemImage: "calendar.badge.plus")
+                    }
+                    .accessibilityIdentifier("category.mark")
+                }
+            }
+            .sheet(isPresented: $marksDays) {
+                MarkDaysSheet(viewModel: .live(category: viewModel.category)) { Task { await viewModel.load() } }
+            }
             .task { await viewModel.load() }
+            .sheet(isPresented: $editsFields) {
+                FieldsEditorSheet(viewModel: .live(category: viewModel.category))
+            }
             .sheet(item: editingBinding) { _ in
                 EntryEditView(viewModel: viewModel, fields: viewModel.category.fields)
             }
@@ -98,21 +122,23 @@ struct CategoryDetailView: View {
     @ViewBuilder
     private var quickAddRow: some View {
         if let field = viewModel.quickAddField {
-            HStack(spacing: DS.Spacing.md) {
-                TextField(field.name, text: $viewModel.quickAddValue)
-                    .keyboardType(field.fieldType == .number ? .decimalPad : .default)
-                    .foregroundStyle(DS.Palette.textPrimary)
+            // The button stays by the text when the wheels open under it.
+            HStack(alignment: .top, spacing: DS.Spacing.md) {
+                FieldInput(field: field, value: $viewModel.quickAddValue, style: .plain)
                 Button {
-                    Task { await viewModel.quickAdd() }
+                    // The chart under the keyboard is what the number was added for.
+                    Task { if await viewModel.quickAdd() { Keyboard.hide() } }
                 } label: {
                     Image(systemName: "plus.circle.fill")
-                        .foregroundStyle(DS.Palette.lime)
+                        .font(.system(size: Self.plusSize))
+                        .foregroundStyle(viewModel.canQuickAdd ? DS.Palette.lime : DS.Palette.textDisabled)
+                        .frame(minWidth: 44, minHeight: 32)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.borderless)
                 .accessibilityLabel("Добавить: \(field.name)")
-                .disabled(
-                    viewModel.quickAddValue
-                        .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                )
+                .accessibilityIdentifier("category.quickadd")
+                .disabled(!viewModel.canQuickAdd)
             }
             if let message = viewModel.saveErrorMessage {
                 Text(message)
@@ -121,6 +147,8 @@ struct CategoryDetailView: View {
             }
         }
     }
+
+    private static let plusSize: CGFloat = 26
 
     private func entryRow(_ entry: EntryDTO) -> some View {
         Button {

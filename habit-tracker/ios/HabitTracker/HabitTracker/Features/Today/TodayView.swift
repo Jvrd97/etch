@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/333, PHASE-03/336, PHASE-03/338
+// summary: PHASE-03/333 — an avoid card marks any number of days and opens the recorded relapse in the same sheet; PHASE-03/336, PHASE-03/338 — a card glides to its new place over the others when a record changes the order; a search line over the habits leaves only what it found
 // [review:need-review] PHASE-01/32-ios-lime-tech-design-pass, PHASE-01/38-ios-avoid-streaks, PHASE-01/11-ios-read-cache, PHASE-01/12-ios-offline-queue, PHASE-01/208, PHASE-01/210, PHASE-01/213, PHASE-03/227, PHASE-03/225, PHASE-03/263, PHASE-03/294
 // summary: PHASE-03/294 round 3 — the plus is never disabled (a switched-off button hands its touch to the card and the second tap of a quick double press opened the form), a ticked box shows «сделано» and a second tap writes nothing, the row body is one VoiceOver button
 // summary: PHASE-03/294 — the plus of a habit row is its own button (adds the step, ticks the box, or opens the one-field sheet) and the row body still opens the form; «Когда?» on an avoid card records a relapse on a chosen day
@@ -24,16 +26,26 @@ struct DaySheetTarget: Identifiable {
     var id: Int { categoryID }
 }
 
+/// The habit whose days are being marked and the days the sheet opens with.
+private struct DayMarking: Identifiable {
+    let category: CategoryDTO
+    let days: Set<String>
+
+    var id: Int { category.id }
+}
+
 struct TodayView: View {
     @StateObject private var viewModel: TodayViewModel
     @StateObject private var quickMarks: QuickMarksViewModel
     @ObservedObject private var workout: WorkoutPlanViewModel
     @State private var selectedCategory: CategoryDTO?
     @State private var daySheet: DaySheetTarget?
-    @State private var detailsCategory: CategoryDTO?
     @State private var fieldCategory: CategoryDTO?
-    @State private var whenCategory: CategoryDTO?
+    @State private var marking: DayMarking?
+    @State private var query = ""
+    @State private var isSearching = false
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(viewModel: TodayViewModel, workout: WorkoutPlanViewModel, quickMarks: QuickMarksViewModel? = nil) {
         self.workout = workout
@@ -87,14 +99,15 @@ struct TodayView: View {
         .sheet(item: $daySheet) { target in
             TodayDaySheet(target: target, viewModel: viewModel, quickMarks: quickMarks)
         }
-        .sheet(item: $detailsCategory) { category in
-            RelapseDetailsSheet(category: category, viewModel: viewModel)
-        }
         .sheet(item: $fieldCategory) { category in
             QuickFieldSheet(category: category, viewModel: viewModel)
         }
-        .sheet(item: $whenCategory) { category in
-            RelapseWhenSheet(category: category, viewModel: viewModel)
+        .sheet(item: $marking) { marking in
+            MarkDaysSheet(viewModel: .live(category: marking.category, days: marking.days))
+        }
+        .onReceive(CategoryChanges.shared.records) { _ in
+            // The totals on the quick buttons count the same records.
+            Task { await quickMarks.load() }
         }
     }
 
@@ -133,6 +146,11 @@ struct TodayView: View {
         viewModel.categories.filter(\.isAvoid)
     }
 
+    /// The habits of the search: also the ones a quick button answers for, which have no card otherwise.
+    private var found: [CategoryDTO] {
+        viewModel.categories.filter { HabitSearch.matches($0.name, query) }
+    }
+
     @ViewBuilder
     private var categoryList: some View {
         if viewModel.categories.isEmpty && quickMarks.marks.isEmpty {
@@ -155,45 +173,77 @@ struct TodayView: View {
                 )
             }
         } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: DS.Spacing.lg) {
-                    TodayGlanceHeader(day: viewModel.todayString, progress: viewModel.progress)
-                    if let message = viewModel.saveErrorMessage {
-                        Text(message)
-                            .font(DS.Typography.caption)
-                            .foregroundStyle(DS.Palette.danger)
-                            .accessibilityIdentifier("today.error")
-                    }
-                    VoiceDayButton { Task { await reload() } }
-                    WorkoutPlanCard(model: workout, day: viewModel.todayString)
-                    if !quickMarks.marks.isEmpty {
-                        DSSectionHeader(title: "Быстрые отметки")
-                        QuickMarksSection(viewModel: quickMarks) { openDaySheet(for: $0) }
-                    }
-                    if !avoidCategories.isEmpty {
-                        DSSectionHeader(title: "Без срывов")
-                        if let message = viewModel.streaksError {
+            ScrollViewReader { page in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: DS.Spacing.lg) {
+                        if !isSearching {
+                            TodayGlanceHeader(day: viewModel.todayString, progress: viewModel.progress)
+                        }
+                        if let message = viewModel.saveErrorMessage {
                             Text(message)
                                 .font(DS.Typography.caption)
-                                .foregroundStyle(DS.Palette.textSecondary)
+                                .foregroundStyle(DS.Palette.danger)
+                                .accessibilityIdentifier("today.error")
                         }
-                        ForEach(avoidCategories) { category in
-                            avoidStreakCard(category)
-                        }
+                        if !isSearching { sectionsAboveHabits }
+                        if !viewModel.categories.isEmpty { habits }
                     }
-                    if !plainCategories.isEmpty {
-                        DSSectionHeader(title: "Привычки")
-                        ForEach(plainCategories) { category in
-                            categoryCard(category)
-                        }
-                    }
+                    .padding(DS.Spacing.lg)
                 }
-                .padding(DS.Spacing.lg)
+                .scrollDismissesKeyboard(.interactively)
+                .refreshable {
+                    await reload()
+                }
+                // What stands above the habits leaves and comes back: the page stays at the habits.
+                .onChange(of: isSearching) { page.scrollTo(Self.habitsAnchor, anchor: .top) }
             }
-            .scrollDismissesKeyboard(.interactively)
-            .refreshable {
-                await reload()
+        }
+    }
+
+    @ViewBuilder
+    private var sectionsAboveHabits: some View {
+        VoiceDayButton { Task { await reload() } }
+        WorkoutPlanCard(model: workout, day: viewModel.todayString)
+        if !quickMarks.marks.isEmpty {
+            DSSectionHeader(title: "Быстрые отметки")
+            QuickMarksSection(viewModel: quickMarks) { openDaySheet(for: $0) }
+        }
+        if !avoidCategories.isEmpty {
+            DSSectionHeader(title: "Без срывов")
+            if let message = viewModel.streaksError {
+                Text(message)
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Palette.textSecondary)
             }
+            ForEach(avoidCategories) { category in
+                avoidStreakCard(category)
+            }
+        }
+    }
+
+    private static let habitsAnchor = "habits"
+
+    /// The habits under their search line. A search leaves only the line and what it found, so the
+    /// results are above the keyboard.
+    @ViewBuilder
+    private var habits: some View {
+        let shown = isSearching ? found.filter { !$0.isAvoid } : plainCategories
+        let shownAvoid = isSearching ? found.filter(\.isAvoid) : []
+        DSSectionHeader(title: "Привычки")
+            .id(Self.habitsAnchor)
+        HabitSearchField(query: $query, isOpen: $isSearching)
+        if isSearching, shown.isEmpty, shownAvoid.isEmpty { HabitSearchEmpty() }
+        VStack(alignment: .leading, spacing: DS.Spacing.lg) {
+            ForEach(shown) { category in
+                categoryCard(category)
+                    // The card that moves goes over the ones that make room for it.
+                    .zIndex(viewModel.movedCategoryID == category.id ? 1 : 0)
+            }
+        }
+        // Only a new order glides: the results of a search stand where they are at once.
+        .animation(reduceMotion ? nil : DS.Motion.reorder, value: viewModel.categories.map(\.id))
+        ForEach(shownAvoid) { category in
+            avoidStreakCard(category)
         }
     }
 
@@ -222,7 +272,7 @@ struct TodayView: View {
         return Card {
             VStack(alignment: .leading, spacing: DS.Spacing.md) {
                 NavigationLink {
-                    RelapseHistoryView(category: category, viewModel: .live(categoryId: category.id))
+                    RelapseHistoryView(viewModel: .live(category: category))
                 } label: {
                     DSAdaptiveRow(spacing: DS.Spacing.md) {
                         DSIconTile(icon: category.icon, name: category.name, colorHex: category.color)
@@ -264,9 +314,9 @@ struct TodayView: View {
                     .disabled(isBusy(relapse))
                     .accessibilityIdentifier("avoid.happened.\(category.id)")
                     Button {
-                        whenCategory = category
+                        marking = DayMarking(category: category, days: [])
                     } label: {
-                        pill("Когда?", color: DS.Palette.lime)
+                        pill("Отметить дни", color: DS.Palette.lime)
                     }
                     .buttonStyle(.plain)
                     .disabled(isBusy(relapse))
@@ -298,7 +348,7 @@ struct TodayView: View {
 
     private func isBusy(_ state: TodayViewModel.RelapseState) -> Bool {
         switch state {
-        case .recording, .undoing, .savingDetails: return true
+        case .recording, .undoing: return true
         case .idle, .recorded: return false
         }
     }
@@ -311,13 +361,13 @@ struct TodayView: View {
         switch state {
         case .idle, .recording:
             EmptyView()
-        case .recorded(let recorded), .undoing(let recorded), .savingDetails(let recorded):
+        case .recorded(let recorded), .undoing(let recorded):
             HStack(spacing: DS.Spacing.sm) {
                 Text(relapseLine(recorded))
                     .font(DS.Typography.caption)
                     .foregroundStyle(DS.Palette.textPrimary)
                 Spacer()
-                Button("Подробнее") { detailsCategory = category }
+                Button("Подробнее") { marking = DayMarking(category: category, days: [recorded.entry.entryDate]) }
                     .font(DS.Typography.caption)
                     .disabled(isBusy(state))
                 if recorded.created {
@@ -455,15 +505,15 @@ struct TodayView: View {
         if entries.isEmpty {
             return "сегодня пусто"
         }
-        if entries.count == 1, entries[0].values.count == 1,
-           let value = entries[0].values[0].value {
-            return value
+        if entries.count == 1, entries[0].values.count == 1, let raw = entries[0].values[0].value {
+            let field = category.fields.first { $0.id == entries[0].values[0].fieldId }
+            return ValueText.value(raw, type: field?.fieldType ?? .text)
         }
         // Water in three taps reads as one total, not as «3 entries».
-        if category.fields.count == 1, category.fields[0].fieldType == .number {
+        if category.fields.count == 1, let type = category.fields.first?.fieldType, type == .number || type == .duration {
             let amounts = entries.compactMap { $0.values.first?.value.flatMap { Double($0) } }
             if amounts.count == entries.count {
-                return TodayQuickAdd.formatAmount(amounts.reduce(0, +))
+                return ValueText.value(String(amounts.reduce(0, +)), type: type)
             }
         }
         return "записей: \(entries.count)"
@@ -485,185 +535,5 @@ struct PendingRowTag: View {
         .overlay(
             Capsule().stroke(DS.Palette.textSecondary.opacity(0.4), lineWidth: 1)
         )
-    }
-}
-
-/// Dynamic entry form generated from the category's field definitions.
-/// The first number field is auto-focused so "42 pushups" needs only:
-/// tap habit → type 42 → tap Save.
-struct QuickEntrySheet: View {
-    let category: CategoryDTO
-    @ObservedObject var viewModel: TodayViewModel
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var fieldValues: [Int: String] = [:]
-    @State private var isSaving = false
-    @FocusState private var focusedFieldID: Int?
-
-    private var sortedFields: [FieldDTO] {
-        category.fields.sorted { ($0.order, $0.id) < ($1.order, $1.id) }
-    }
-
-    /// Required fields the user has not filled in yet; Save stays disabled
-    /// (and the field names are highlighted) until this is empty, so the sheet
-    /// never sends a POST with missing required values.
-    private var missingRequiredFields: [FieldDTO] {
-        sortedFields.filter { field in
-            field.isRequired && trimmedValue(for: field.id).isEmpty
-        }
-    }
-
-    private func trimmedValue(for fieldID: Int) -> String {
-        (fieldValues[fieldID] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    /// The field whose value drives the oversized hero readout — the first number
-    /// field ("42 pushups" reads big), falling back to the first field of any type.
-    private var heroField: FieldDTO? {
-        sortedFields.first { $0.fieldType == .number } ?? sortedFields.first
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                if let heroField {
-                    Section {
-                        heroReadout(for: heroField)
-                    }
-                    .listRowBackground(Color.clear)
-                }
-                Section {
-                    ForEach(sortedFields) { field in
-                        fieldRow(for: field)
-                    }
-                } footer: {
-                    if !missingRequiredFields.isEmpty {
-                        Text(
-                            "Заполните: "
-                                + missingRequiredFields.map(\.name).joined(separator: ", ")
-                        )
-                        .foregroundStyle(DS.Palette.danger)
-                    }
-                }
-                .listRowBackground(DS.Palette.card)
-                if let message = viewModel.saveErrorMessage {
-                    Section {
-                        Text(message)
-                            .foregroundStyle(DS.Palette.danger)
-                    }
-                    .listRowBackground(DS.Palette.card)
-                }
-            }
-            .dsScreenBackground()
-            .navigationTitle(category.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Отмена") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Сохранить") {
-                        Task { await save() }
-                    }
-                    .disabled(isSaving || !missingRequiredFields.isEmpty)
-                }
-            }
-            .onAppear {
-                // A previous sheet's failure message must not leak into this one.
-                viewModel.saveErrorMessage = nil
-                seedDefaults()
-                focusedFieldID = sortedFields.first { $0.fieldType == .number }?.id
-                    ?? sortedFields.first?.id
-            }
-        }
-        .presentationDetents([.fraction(0.7), .large])
-        .presentationDragIndicator(.visible)
-    }
-
-    /// Oversized lime readout of the primary field's current value, so the number
-    /// being logged dominates the sheet the way the reference mockup does.
-    private func heroReadout(for field: FieldDTO) -> some View {
-        VStack(spacing: DS.Spacing.xs) {
-            Text(trimmedValue(for: field.id).isEmpty ? "—" : trimmedValue(for: field.id))
-                .font(DS.Typography.hero)
-                .foregroundStyle(DS.Palette.lime)
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
-            Text(field.name)
-                .font(DS.Typography.caption)
-                .foregroundStyle(DS.Palette.textSecondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, DS.Spacing.md)
-    }
-
-    @ViewBuilder
-    private func fieldRow(for field: FieldDTO) -> some View {
-        switch field.fieldType {
-        case .number:
-            TextField(field.name, text: binding(for: field.id))
-                .keyboardType(.decimalPad)
-                .focused($focusedFieldID, equals: field.id)
-        case .boolean:
-            Toggle(field.name, isOn: boolBinding(for: field.id))
-        case .select:
-            Picker(field.name, selection: binding(for: field.id)) {
-                Text("—").tag("")
-                ForEach(selectOptions(for: field), id: \.self) { option in
-                    Text(option).tag(option)
-                }
-            }
-        case .text, .date, .datetime, .time, .duration, .unknown:
-            TextField(field.name, text: binding(for: field.id))
-                .focused($focusedFieldID, equals: field.id)
-        }
-    }
-
-    private func seedDefaults() {
-        for field in sortedFields {
-            guard fieldValues[field.id] == nil else { continue }
-            if let defaultValue = field.defaultValue {
-                fieldValues[field.id] = defaultValue
-            } else if field.fieldType == .boolean {
-                // The toggle already renders "off"; seed it so what the user
-                // sees is what gets sent, and required booleans count as filled.
-                fieldValues[field.id] = "false"
-            }
-        }
-    }
-
-    private func binding(for fieldID: Int) -> Binding<String> {
-        Binding(
-            get: { fieldValues[fieldID] ?? "" },
-            set: { fieldValues[fieldID] = $0 }
-        )
-    }
-
-    private func boolBinding(for fieldID: Int) -> Binding<Bool> {
-        Binding(
-            get: { fieldValues[fieldID] == "true" },
-            set: { fieldValues[fieldID] = $0 ? "true" : "false" }
-        )
-    }
-
-    /// Parses the field's `options` JSON array (e.g. `["good", "bad"]`).
-    private func selectOptions(for field: FieldDTO) -> [String] {
-        guard let options = field.options,
-              let data = options.data(using: .utf8),
-              let parsed = try? JSONDecoder().decode([String].self, from: data) else {
-            return []
-        }
-        return parsed
-    }
-
-    private func save() async {
-        isSaving = true
-        defer { isSaving = false }
-        let nonEmptyValues = fieldValues.filter {
-            !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-        if await viewModel.saveEntry(categoryID: category.id, values: nonEmptyValues) {
-            dismiss()
-        }
     }
 }

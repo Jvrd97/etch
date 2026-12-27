@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/339
+// summary: PHASE-03/339 — a default written by hand («1m») is saved in the server's form
 // [review:need-review] PHASE-03/294
 // summary: what the plus of a habit row does — adds the configured step or ticks the box at once, opens a one-field sheet (a number or a text and nothing else that must be filled), or leaves it to the full form
 import Foundation
@@ -49,7 +51,8 @@ enum TodayQuickAdd: Equatable {
         var values: [Int: String] = [:]
         for field in category.fields where field.id != fieldID {
             if let defaultValue = field.defaultValue {
-                values[field.id] = defaultValue
+                // A default written by hand («1m») goes in the server's form, or it would not be counted.
+                values[field.id] = FieldInputValue.stored(defaultValue, type: field.fieldType) ?? defaultValue
             } else if field.fieldType == .boolean {
                 values[field.id] = "false"
             }

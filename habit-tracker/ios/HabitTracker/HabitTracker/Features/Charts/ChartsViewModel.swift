@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/332
+// summary: PHASE-03/332 — the average is said only for amounts, a duration in minutes and seconds
 // [review:need-review] PHASE-03/327
 // summary: state of the charts overview — active categories and 90 days of the table in two parallel reads, the period switch cuts the same answer without the network, categories with records first; nothing goes to the disk
 import Foundation
@@ -99,10 +101,9 @@ final class ChartsViewModel: ObservableObject {
         let days = period.days ?? Self.loadedDays
         let all = categories.map { category in
             let values = table.values(of: category, today: loadedDay, days: days)
-            let isMeasured = !CategoryChart.chartableFields(category.fields).isEmpty
             return Row(
                 category: category, values: values,
-                caption: TrendText.caption(values, showsAverage: isMeasured)
+                caption: TrendText.caption(values, average: TrendTable.average(of: category))
             )
         }
         rows = all.filter(\.hasRecords) + all.filter { !$0.hasRecords }

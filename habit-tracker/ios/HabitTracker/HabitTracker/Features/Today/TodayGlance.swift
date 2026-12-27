@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/336
+// summary: PHASE-03/336 — «is this record filled» moved to the record itself, one rule for the ring and the bars
 // [review:need-review] PHASE-03/327
 // summary: the answer to «what is left today» — how many habits have a record of the day out of all that expect one, the names of those left, the words of the date; and the header card of Today that shows it, reused by the summary
 import SwiftUI
@@ -22,19 +24,11 @@ struct TodayProgress: Equatable {
 
     /// An avoid category expects no record: a day without one is its success, so it is not counted.
     init(categories: [CategoryDTO], entries: [EntryDTO]) {
-        let filled = Set(entries.filter(Self.isFilled).map(\.categoryId))
+        let filled = Set(entries.filter(\.isFilled).map(\.categoryId))
         let expected = categories.filter { !$0.isAvoid }
         total = expected.count
         left = expected.filter { !filled.contains($0.id) }.map(\.name)
         done = total - left.count
-    }
-
-    /// An unticked box is stored as an entry with «false»: it is not a done habit.
-    private static func isFilled(_ entry: EntryDTO) -> Bool {
-        entry.values.isEmpty || entry.values.contains { value in
-            guard let raw = value.value?.trimmingCharacters(in: .whitespaces) else { return false }
-            return !raw.isEmpty && raw != "false"
-        }
     }
 
     var fraction: Double { total == 0 ? 0 : Double(done) / Double(total) }

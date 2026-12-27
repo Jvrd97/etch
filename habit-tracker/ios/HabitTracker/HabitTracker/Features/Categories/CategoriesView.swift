@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/335, PHASE-03/338
+// summary: PHASE-03/335, PHASE-03/338 — a search line over the list; the form of a category opens its fields; every word in Russian
 // [review:need-review] PHASE-03/327 — words of the screen in Russian
 // [review:need-review] PHASE-01/35-ios-category-detail, PHASE-01/208
 // summary: Categories screen — card rows navigate to category detail; leading-swipe edit, trailing-swipe delete; create/edit form + delete confirmation
@@ -8,6 +10,7 @@ struct CategoriesView: View {
     @State private var editingCategory: CategoryDTO?
     @State private var isCreating = false
     @State private var pendingDeletion: CategoryDTO?
+    @State private var query = ""
 
     init(viewModel: CategoriesViewModel) {
         _viewModel = StateObject(wrappedValue: viewModel)
@@ -80,39 +83,57 @@ struct CategoriesView: View {
                 action: (label: "Новая категория", run: { isCreating = true })
             )
         } else {
-            List(viewModel.categories) { category in
-                NavigationLink {
-                    CategoryDetailView(viewModel: .live(category: category))
-                } label: {
-                    HStack(spacing: DS.Spacing.md) {
-                        ColorSwatch(hex: category.color)
-                        Text(category.name)
-                            .font(DS.Typography.card)
-                            .foregroundStyle(DS.Palette.textPrimary)
-                        Spacer()
-                        Text("\(category.fields.count) fields")
-                            .font(DS.Typography.caption)
-                            .foregroundStyle(DS.Palette.textSecondary)
+            VStack(spacing: 0) {
+                HabitSearchField(query: $query)
+                    .padding(.horizontal, DS.Spacing.lg)
+                    .padding(.top, DS.Spacing.sm)
+                List {
+                    let shown = viewModel.categories.filter { HabitSearch.matches($0.name, query) }
+                    if shown.isEmpty {
+                        HabitSearchEmpty()
+                            .listRowBackground(Color.clear)
+                    }
+                    ForEach(shown) { category in
+                        categoryRow(category)
                     }
                 }
-                .listRowBackground(DS.Palette.card)
-                .swipeActions(edge: .leading) {
-                    Button {
-                        editingCategory = category
-                    } label: {
-                        Label("Изменить", systemImage: "pencil")
-                    }
-                    .tint(DS.Palette.info)
-                }
-                .swipeActions(edge: .trailing) {
-                    Button(role: .destructive) {
-                        pendingDeletion = category
-                    } label: {
-                        Label("Удалить", systemImage: "trash")
-                    }
-                }
+                .contentMargins(.top, DS.Spacing.lg, for: .scrollContent)
+                .scrollDismissesKeyboard(.interactively)
+                .refreshable { await viewModel.load() }
             }
-            .refreshable { await viewModel.load() }
+        }
+    }
+
+    private func categoryRow(_ category: CategoryDTO) -> some View {
+        NavigationLink {
+            CategoryDetailView(viewModel: .live(category: category))
+        } label: {
+            HStack(spacing: DS.Spacing.md) {
+                ColorSwatch(hex: category.color)
+                Text(category.name)
+                    .font(DS.Typography.card)
+                    .foregroundStyle(DS.Palette.textPrimary)
+                Spacer()
+                Text("полей: \(category.fields.count)")
+                    .font(DS.Typography.caption)
+                    .foregroundStyle(DS.Palette.textSecondary)
+            }
+        }
+        .listRowBackground(DS.Palette.card)
+        .swipeActions(edge: .leading) {
+            Button {
+                editingCategory = category
+            } label: {
+                Label("Изменить", systemImage: "pencil")
+            }
+            .tint(DS.Palette.info)
+        }
+        .swipeActions(edge: .trailing) {
+            Button(role: .destructive) {
+                pendingDeletion = category
+            } label: {
+                Label("Удалить", systemImage: "trash")
+            }
         }
     }
 }
@@ -129,7 +150,7 @@ struct ColorSwatch: View {
 }
 
 /// Create-or-edit form. Create builds a full `CategoryDraft` (with a field editor);
-/// edit patches only the category's basic properties (field mutation is out of scope).
+/// edit patches the category's basic properties and opens its fields in their own editor.
 struct CategoryFormView: View {
     enum Mode {
         case create
@@ -142,6 +163,7 @@ struct CategoryFormView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: CategoryDraft
     @State private var isSaving = false
+    @State private var editsFields = false
 
     private static let palette = [
         "#EF4444", "#F59E0B", "#10B981", "#3B82F6", "#8B5CF6", "#EC4899",
@@ -163,9 +185,10 @@ struct CategoryFormView: View {
         }
     }
 
-    private var isEditing: Bool {
-        if case .edit = mode { return true }
-        return false
+    /// The category being edited, with the fields it has now; nil while a new one is made.
+    private var edited: CategoryDTO? {
+        guard case .edit(let category) = mode else { return nil }
+        return viewModel.categories.first { $0.id == category.id } ?? category
     }
 
     var body: some View {
@@ -176,7 +199,18 @@ struct CategoryFormView: View {
                     colorPicker
                 }
                 .listRowBackground(DS.Palette.card)
-                if !isEditing {
+                if let edited {
+                    Section {
+                        Button { editsFields = true } label: {
+                            Label("Поля: \(edited.fields.count)", systemImage: "pencil")
+                                .foregroundStyle(DS.Palette.lime)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityIdentifier("category.form.fields")
+                    }
+                    .listRowBackground(DS.Palette.card)
+                } else {
                     fieldsSection
                         .listRowBackground(DS.Palette.card)
                 }
@@ -188,7 +222,7 @@ struct CategoryFormView: View {
                 }
             }
             .dsScreenBackground()
-            .navigationTitle(isEditing ? "Edit Category" : "New Category")
+            .navigationTitle(edited == nil ? "Новая категория" : "Категория")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -200,6 +234,9 @@ struct CategoryFormView: View {
                 }
             }
             .onAppear { viewModel.saveErrorMessage = nil }
+            .sheet(isPresented: $editsFields) {
+                if let edited { FieldsEditorSheet(viewModel: .live(category: edited)) }
+            }
         }
     }
 
@@ -252,16 +289,12 @@ struct CategoryFormView: View {
 struct FieldEditorRow: View {
     @Binding var field: FieldDraft
 
-    private static let editableTypes: [FieldTypeDTO] = [
-        .number, .text, .boolean, .select, .date, .time, .duration,
-    ]
-
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             TextField("Название поля", text: $field.name)
             Picker("Тип", selection: $field.fieldType) {
-                ForEach(Self.editableTypes, id: \.rawValue) { type in
-                    Text(type.rawValue.capitalized).tag(type)
+                ForEach(FieldRules.kinds, id: \.rawValue) { type in
+                    Text(FieldRules.title(of: type)).tag(type)
                 }
             }
             Toggle("Обязательное", isOn: $field.isRequired)

@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/334
+// summary: PHASE-03/334 — the words for a model the server cannot reach
 // [review:need-review] PHASE-01/270
 // [review:need-review] PHASE-03/229, PHASE-03/243, PHASE-03/261, PHASE-03/262, PHASE-03/244
 // [review:need-review] PHASE-03/310
@@ -489,7 +491,7 @@ final class WeekViewModelTests: XCTestCase {
         await viewModel.load()
 
         let expected: [(APIClientError, String)] = [
-            (.unexpectedStatus(503), "Итог от ИИ выключен: на сервере не настроена модель."),
+            (.unexpectedStatus(503), "Итог от ИИ выключен: у сервера нет доступа к модели."),
             (.unexpectedStatus(502), "Модель не ответила. Повторите позже."),
             (.unexpectedStatus(422), "В этой неделе нет данных для итога."),
             (.timeout, WeekFormat.narrativeSlow),
@@ -746,7 +748,7 @@ final class WeekViewModelTests: XCTestCase {
         await viewModel.load()
 
         let expected: [(APIClientError, String)] = [
-            (.unexpectedStatus(503), "Совет от ИИ выключен: на сервере не настроена модель."),
+            (.unexpectedStatus(503), "Совет от ИИ выключен: у сервера нет доступа к модели."),
             (.unexpectedStatus(502), WeekFormat.adviceModelFailed),
             (.timeout, WeekFormat.narrativeSlow),
             (.transport(code: -1009), WeekFormat.adviceNeedsNetwork),

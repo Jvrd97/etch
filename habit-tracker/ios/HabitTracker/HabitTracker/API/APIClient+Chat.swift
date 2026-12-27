@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/334
+// summary: PHASE-03/334 — a turn refused for the server's token leaves its question stored
 // [review:need-review] PHASE-01/212, PHASE-03/329
 // summary: chat endpoints — conversation list/create/read/reset/delete, plan read/apply/dismiss, and one turn as an AsyncThrowingStream of SSE events read with URLSession.bytes (cancelled with the consuming task)
 // summary: PHASE-03/329 — which refusals leave a stored question behind
@@ -28,11 +30,13 @@ protocol ChatAPI {
 struct ChatTurnRefusal: Error, Equatable {
     /// The model failed before its first word: by then the question and the failed answer are stored.
     private static let modelFailedStatus = 502
+    /// The model refused the server's token: it was asked, so the question is stored too.
+    private static let accessRefusedCode = "llm_access_refused"
 
     let status: Int
     let code: String?
 
-    var isStored: Bool { status == Self.modelFailedStatus }
+    var isStored: Bool { status == Self.modelFailedStatus || code == Self.accessRefusedCode }
 }
 
 extension APIClient: ChatAPI {

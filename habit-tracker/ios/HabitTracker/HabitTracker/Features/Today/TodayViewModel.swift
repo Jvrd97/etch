@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/333, PHASE-03/335, PHASE-03/339
+// summary: PHASE-03/333, PHASE-03/335, PHASE-03/339 — a relapse of another day and its details went to the sheet of days, which this screen reads again after; a category changed elsewhere is taken over; an edit is checked by the kind of its field
 // [review:need-review] PHASE-01/05-ios-today-quick-entry, PHASE-01/38-ios-avoid-streaks, PHASE-01/11-ios-read-cache, PHASE-01/12-ios-offline-queue, PHASE-01/208, PHASE-01/210, PHASE-03/225, PHASE-03/242, PHASE-03/248, PHASE-03/256, PHASE-03/263, PHASE-03/294
 // summary: PHASE-03/294 — the cards are ordered by use (a table read of the last 30 days, kept in the snapshot; the load waits for it at most `usageReadLimit`, a failed or late read takes the usage of the previous snapshot, a late answer is cached for the next load); a plus tap adds the field's step once (one in flight per category, the save goes through the outbox); a relapse is recorded on a chosen day (the key follows the day) and a recorded one moves to another day
 // summary: PHASE-03/263 — a late failure of an older load says nothing when a newer read is on screen
@@ -11,6 +13,8 @@
 // [review:need-review] PHASE-03/310
 // summary: PHASE-03/310 round 2 — an appearance after midnight reads again whatever the age of the snapshot; the cache takes no answer of a server the address moved away from
 // summary: PHASE-03/310 — the screen opens on the cached snapshot of today (no loader, no network wait) and reads again only when it is not recent; the snapshot carries its day, and a snapshot of another day neither opens the screen nor shows its records as today's offline; the streak read leaves with the first wave when the known categories have an avoid one, and never waits for the table
+// [review:need-review] PHASE-03/336
+// summary: PHASE-03/336 — today's bar of a card is drawn from the records on the phone, so it follows a press and not the next read; a record moves its card to its new place after `reorderDelay` without another change, and never while a number is being typed
 // [review:need-review] PHASE-03/316
 // summary: PHASE-03/316 round 3 — an entry delivered for another day is not kept as an overlay of today's reads
 // summary: PHASE-03/316 round 2 — the server's rows are kept apart from the screen (`serverEntries`), so a refused checklist save gives the server's row back; a delivered entry is laid over every read sent before its delivery (a read in flight is shown, not dropped, and the cache gets what the screen shows), until a read sent after it is shown
@@ -69,7 +73,6 @@ final class TodayViewModel: ObservableObject {
         case recording
         case recorded(RelapseRecordedDTO)
         case undoing(RelapseRecordedDTO)
-        case savingDetails(RelapseRecordedDTO)
     }
 
     static let notConfiguredMessage = "Укажите адрес сервера: «Ещё» → «Настройки»"
@@ -77,17 +80,16 @@ final class TodayViewModel: ObservableObject {
     static let streaksFailedMessage = "Не удалось загрузить серии."
     static let relapseFailedMessage = "Не удалось записать срыв"
     static let undoRelapseFailedMessage = "Не удалось отменить срыв"
-    static let relapseDetailsFailedMessage = "Не удалось сохранить подробности"
     static let entriesRefreshFailedMessage = "Список записей не обновился"
     static let deleteEntryFailedMessage = "Не удалось удалить запись"
     static let editEntryFailedMessage = "Не удалось изменить запись"
     static let writeRefusedPrefix = "Не отправлено"
-    // Zero of a count or of time spent is what a clean day records: saved over the tap, it would
-    // quietly turn the relapse into one.
-    static let amountNotPositiveMessage = "Сколько — больше нуля, или оставьте поле пустым"
     /// The longest a load waits for the table that orders the cards: past it the screen is drawn in the
     /// order of the previous snapshot and the late answer is kept for the next load.
     nonisolated static let usageReadLimit: Duration = .milliseconds(1500)
+    /// How long after the last record the cards take their new places: a second press of the same plus must
+    /// find the plus where it was.
+    nonisolated static let reorderDelay: Duration = .milliseconds(1100)
     /// Read-cache key for the whole Today snapshot.
     static let cacheKey = "today.snapshot"
 
@@ -100,7 +102,7 @@ final class TodayViewModel: ObservableObject {
     private let usageReadLimit: Duration
     /// Idempotency-Key of a relapse tap that has not been answered yet, kept across a failed attempt so
     /// the retry is the same request to the server and not a second relapse.
-    private var relapseKeys: [Int: (day: String?, key: String)] = [:]
+    private var relapseKeys: [Int: String] = [:]
     /// Live subscription to the outbox, so the pending rows follow a background flush.
     private var cancellables: Set<AnyCancellable> = []
     /// Reads of today's records, numbered as they are sent, and the newest one shown. A load reads
@@ -123,6 +125,19 @@ final class TodayViewModel: ObservableObject {
     /// re-read is followed by one more, so a burst of presses reads the day twice, not once per press.
     private var markRereadQueue: Set<Int> = []
     private var isRereadingAfterMark = false
+    /// The usage the last load brought and the records of the day it had counted: what is recorded since
+    /// moves the cards.
+    private var usageRead: (usage: [Int: CategoryUsage], counted: [Int: Int])?
+    /// The categories in the server's order, which breaks the ties of the sort.
+    private var serverCategories: [CategoryDTO] = []
+    private let reorderDelay: Duration
+    private var reorder: Task<Void, Never>?
+    /// The day's records as the last scheduled order counted them.
+    private var orderedCounts: [Int: Int] = [:]
+    /// The card that has just moved: drawn over the ones it passes.
+    @Published private(set) var movedCategoryID: Int?
+    /// The card a number is being typed on: a card must not leave from under the keyboard.
+    private var typingCategoryID: Int?
     private var trendTable: TrendTable?
     /// The server `trendTable` came from: after the address changed its bars are somebody else's.
     private var trendScope = ""
@@ -135,11 +150,14 @@ final class TodayViewModel: ObservableObject {
         apiProvider: @escaping () -> TodayScreenAPI?,
         cacheStore: CacheStore = InMemoryCacheStore(),
         outbox: OutboxQueue? = nil,
+        changes: CategoryChanges? = nil,
         timeZone: TimeZone = .current,
         now: @escaping () -> Date = Date.init,
-        usageReadLimit: Duration = TodayViewModel.usageReadLimit
+        usageReadLimit: Duration = TodayViewModel.usageReadLimit,
+        reorderDelay: Duration = TodayViewModel.reorderDelay
     ) {
         self.usageReadLimit = usageReadLimit
+        self.reorderDelay = reorderDelay
         self.apiProvider = apiProvider
         self.cache = ReadThroughCache(store: cacheStore, now: now)
         self.outbox = outbox
@@ -150,6 +168,39 @@ final class TodayViewModel: ObservableObject {
         formatter.dateFormat = "yyyy-MM-dd"
         self.dateFormatter = formatter
         bindOutbox()
+        (changes ?? .shared).changed
+            .sink { [weak self] category in
+                MainActor.assumeIsolated { self?.adopt(category) }
+            }
+            .store(in: &cancellables)
+        (changes ?? .shared).records
+            .sink { [weak self] categoryID in
+                MainActor.assumeIsolated { self?.takeRecords(of: categoryID) }
+            }
+            .store(in: &cancellables)
+    }
+
+    /// Another screen wrote records of a category shown here: today's may be among them.
+    private func takeRecords(of categoryID: Int) {
+        guard state == .loaded, serverCategories.contains(where: { $0.id == categoryID }) else { return }
+        Task { await daysMarked(categoryID: categoryID) }
+    }
+
+    /// The category as this screen holds it now, its fields included.
+    func category(id: Int) -> CategoryDTO? {
+        categories.first { $0.id == id }
+    }
+
+    /// A category changed on another screen takes the place of the one held here, on screen and in the cache.
+    private func adopt(_ changed: CategoryDTO) {
+        guard let held = serverCategories.first(where: { $0.id == changed.id }) else { return }
+        serverCategories = serverCategories.map { $0.id == changed.id ? changed : $0 }
+        categories = categories.map { $0.id == changed.id ? changed : $0 }
+        let gone = FieldRules.deleted(from: held, to: changed)
+        serverEntries = serverEntries.map { $0.categoryId == changed.id ? $0.dropping(gone) : $0 }
+        deliveredEntries = deliveredEntries.map { ($0.afterRead, $0.entry.categoryId == changed.id ? $0.entry.dropping(gone) : $0.entry) }
+        redrawPending()
+        cacheShownEntries(sentUnder: cache.scope)
     }
 
     /// Every change of the queue — a save, a flush, a retry or discard from the list — redraws the
@@ -186,6 +237,86 @@ final class TodayViewModel: ObservableObject {
             writes.filter { $0.status == .pending && $0.isOverdue(at: moment) }
                 .compactMap { $0.queuedEntry?.entry.categoryId }
         )
+        rebuildTrends()
+        if TodayOrdering.counts(of: todayEntries) != orderedCounts { scheduleReorder() }
+    }
+
+    // MARK: Order of the cards
+
+    /// The person is in the middle of something on a card: a number is typed, or a press waits for its move.
+    private var isHandlingCards: Bool { state == .loaded && (typingCategoryID != nil || reorder != nil) }
+
+    /// The keyboard came to a card or left it. Leaving one card for another is no end of typing.
+    func setTyping(_ isTyping: Bool, in categoryID: Int) {
+        if isTyping {
+            typingCategoryID = categoryID
+        } else if typingCategoryID == categoryID {
+            typingCategoryID = nil
+            scheduleReorder()
+        }
+    }
+
+    /// A button of a card that records nothing was pressed: a waiting move waits the whole pause again.
+    func touchCard() {
+        if reorder != nil { scheduleReorder() }
+    }
+
+    /// The order a load brings goes on screen with it, without waiting. With `staysPut` the cards keep their
+    /// places, and the new order comes after the pause: the next press must land on the same card.
+    private func takeOrder(_ snapshot: TodaySnapshot, staysPut: Bool = false) {
+        serverCategories = snapshot.categories
+        // The records of another day are part of the usage, not of today.
+        let counted = snapshot.day == todayString ? TodayOrdering.counts(of: snapshot.entries) : [:]
+        usageRead = snapshot.usage.map { ($0, counted) }
+        if staysPut {
+            let shown = Set(categories.map(\.id))
+            categories = categories.compactMap { held in serverCategories.first { $0.id == held.id } }
+                + serverCategories.filter { !shown.contains($0.id) }
+            return scheduleReorder()
+        }
+        reorder?.cancel()
+        reorder = nil
+        movedCategoryID = nil
+        categories = ordered()
+    }
+
+    /// The cards by use, today's records included.
+    private func ordered() -> [CategoryDTO] {
+        orderedCounts = TodayOrdering.counts(of: todayEntries)
+        return TodayOrdering.sorted(serverCategories, usage: currentUsage(of: todayEntries))
+    }
+
+    /// The usage of the last load with the given records of the day counted; nil when no load brought one.
+    private func currentUsage(of entries: [EntryDTO]) -> [Int: CategoryUsage]? {
+        guard let usageRead else { return nil }
+        // Until the first read of a new day the screen still holds the records of the last one.
+        guard let day = shownDay, day == todayString else { return usageRead.usage }
+        return TodayOrdering.usage(
+            usageRead.usage, movedFrom: usageRead.counted, to: TodayOrdering.counts(of: entries), today: day
+        )
+    }
+
+    /// Every record starts the wait again, so a series of presses ends in one move.
+    private func scheduleReorder() {
+        guard state == .loaded, usageRead != nil else { return }
+        reorder?.cancel()
+        let delay = reorderDelay
+        reorder = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.moveCards()
+        }
+    }
+
+    private func moveCards() {
+        reorder = nil
+        guard typingCategoryID == nil else { return }
+        let previous = orderedCounts
+        let next = ordered()
+        guard next.map(\.id) != categories.map(\.id) else { return }
+        // The card whose records changed is the one the eye follows.
+        movedCategoryID = next.map(\.id).first { (orderedCounts[$0] ?? 0) != (previous[$0] ?? 0) }
+        categories = next
     }
 
     /// The server took a save of this screen: its entry takes the place of the pending row, and only what
@@ -256,7 +387,8 @@ final class TodayViewModel: ObservableObject {
         outbox: OutboxQueue? = nil,
         timeZone: TimeZone = .current,
         now: @escaping () -> Date = Date.init,
-        usageReadLimit: Duration = TodayViewModel.usageReadLimit
+        usageReadLimit: Duration = TodayViewModel.usageReadLimit,
+        reorderDelay: Duration = TodayViewModel.reorderDelay
     ) {
         self.init(
             apiProvider: { api },
@@ -264,7 +396,8 @@ final class TodayViewModel: ObservableObject {
             outbox: outbox,
             timeZone: timeZone,
             now: now,
-            usageReadLimit: usageReadLimit
+            usageReadLimit: usageReadLimit,
+            reorderDelay: reorderDelay
         )
     }
 
@@ -296,10 +429,10 @@ final class TodayViewModel: ObservableObject {
         guard state != .loaded,
               let cached = cache.peek(TodaySnapshot.self, key: Self.cacheKey),
               cached.value.day == todayString else { return }
-        categories = TodayOrdering.sorted(cached.value.categories, usage: cached.value.usage)
-        showServerRows(cached.value.entries, read: nil)
-        streaks = cached.value.streaks
         shownDay = cached.value.day
+        showServerRows(cached.value.entries, read: nil)
+        takeOrder(cached.value)
+        streaks = cached.value.streaks
         state = .loaded
     }
 
@@ -419,12 +552,14 @@ final class TodayViewModel: ObservableObject {
             offlineAsOf = entriesAreNewest ? updatedAt : nil
             value = stale
         }
-        categories = TodayOrdering.sorted(value.categories, usage: value.usage)
+        // Asked before the new records go on screen: they start a pause of their own.
+        let staysPut = isHandlingCards
         // Records of another day are not today's: an offline start on a new day shows none of them.
         if entriesAreNewest {
-            showServerRows(value.day == todayString ? value.entries : [], read: read)
             shownDay = todayString
+            showServerRows(value.day == todayString ? value.entries : [], read: read)
         }
+        takeOrder(value, staysPut: staysPut)
         streaks = value.streaks
         rebuildTrends()
     }
@@ -435,8 +570,11 @@ final class TodayViewModel: ObservableObject {
     private func cacheShownEntries(sentUnder: String) {
         guard let cached = cache.store.load(TodaySnapshot.self, forKey: Self.cacheKey) else { return }
         let snapshot = TodaySnapshot(
-            categories: cached.value.categories, entries: serverEntries,
-            streaks: cached.value.streaks, usage: cached.value.usage, day: todayString
+            categories: serverCategories.isEmpty ? cached.value.categories : serverCategories, entries: serverEntries,
+            // The usage of a snapshot has counted its records: a start from it must not count them again.
+            streaks: cached.value.streaks, usage: currentUsage(of: serverEntries) ?? cached.value.usage,
+            // Past midnight the screen still holds the records of the last day: they are not today's.
+            day: shownDay ?? todayString
         )
         cache.save(snapshot, forKey: Self.cacheKey, updatedAt: cached.updatedAt, sentUnder: sentUnder)
     }
@@ -510,15 +648,22 @@ final class TodayViewModel: ObservableObject {
         return table
     }
 
+    /// The table says what the past days were; today is what the screen holds, queued records included.
     private func rebuildTrends() {
-        guard let trendTable, trendScope == cache.scope else {
-            trends = [:]
+        guard var table = trendTable, trendScope == cache.scope else {
+            if !trends.isEmpty { trends = [:] }
             return
         }
         let today = todayString
-        trends = Dictionary(uniqueKeysWithValues: categories.map {
-            ($0.id, trendTable.values(of: $0, today: today, days: TodayOrdering.trendDays))
-        })
+        if shownDay == today {
+            let fields = Dictionary(
+                categories.flatMap(\.fields).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
+            )
+            table = table.replacing(today, with: DayCells.cells(of: todayEntries, fields: fields))
+        }
+        let dates = TrendTable.dates(until: today, count: TodayOrdering.trendDays)
+        let rebuilt = Dictionary(uniqueKeysWithValues: categories.map { ($0.id, table.values(of: $0, on: dates)) })
+        if rebuilt != trends { trends = rebuilt }
     }
 
     /// A screen opened from a recent snapshot asks the server nothing, so its cards have no bars: they are
@@ -548,6 +693,8 @@ final class TodayViewModel: ObservableObject {
 
     /// Writes a late answer into the cached snapshot, keeping its age.
     private func keepUsageForNextLoad(_ usage: [Int: CategoryUsage], sentUnder: String) {
+        // The cards stay where they are until a record moves them or the next load comes.
+        if sentUnder == cache.scope { usageRead = (usage, TodayOrdering.counts(of: serverEntries)) }
         guard let cached = cache.store.load(TodaySnapshot.self, forKey: Self.cacheKey) else { return }
         let snapshot = TodaySnapshot(
             categories: cached.value.categories, entries: cached.value.entries,
@@ -609,13 +756,11 @@ final class TodayViewModel: ObservableObject {
     /// Records a relapse of an avoid category in one tap, at any field set: the server picks what to
     /// write (a tick, a 1, or an entry with no values), so the client has no copy of the rule. Then
     /// the streak is read again, so the card shows the reset number straight away.
-    /// `day` is the day it happened on (`yyyy-MM-dd`); nil, or today's date, is the server's today.
     @discardableResult
-    func recordRelapse(categoryID: Int, on day: String? = nil) async -> Bool {
-        let day = day == todayString ? nil : day
+    func recordRelapse(categoryID: Int) async -> Bool {
         saveErrorMessage = nil
         switch relapseState(forCategory: categoryID) {
-        case .recording, .undoing, .savingDetails:
+        case .recording, .undoing:
             return false
         case .idle, .recorded:
             break
@@ -625,15 +770,12 @@ final class TodayViewModel: ObservableObject {
             return false
         }
         let previous = relapseState(forCategory: categoryID)
-        // A retry of the same day is the same request; another day is another relapse.
-        let key = relapseKeys[categoryID].flatMap { $0.day == day ? $0.key : nil } ?? UUID().uuidString
-        relapseKeys[categoryID] = (day: day, key: key)
+        let key = relapseKeys[categoryID] ?? UUID().uuidString
+        relapseKeys[categoryID] = key
         relapseStates[categoryID] = .recording
         let landed: RelapseRecordedDTO
         do {
-            landed = try await api.recordRelapse(
-                categoryId: categoryID, entryDate: day, idempotencyKey: key
-            )
+            landed = try await api.recordRelapse(categoryId: categoryID, idempotencyKey: key)
         } catch let error as APIClientError {
             relapseStates[categoryID] = previous
             saveErrorMessage = error.isConnectivity
@@ -679,62 +821,11 @@ final class TodayViewModel: ObservableObject {
         await refreshStreak(categoryID: categoryID, api: api)
     }
 
-    /// Adds the optional "how much" and a note to the relapse the tap wrote, and moves it to another day
-    /// when `day` differs from the one it holds. PATCH replaces the whole value list, so what the
-    /// server wrote for the tap goes back along with the amount.
-    func saveRelapseDetails(
-        categoryID: Int, amount: String, notes: String, day: String? = nil
-    ) async -> Bool {
-        saveErrorMessage = nil
-        guard case .recorded(let recorded) = relapseState(forCategory: categoryID),
-              let api = apiProvider() else { return false }
-        let trimmedAmount = amount.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        let field = amountField(forCategory: categoryID)
-
-        var values: [EntryValueDTO]?
-        if let field, !trimmedAmount.isEmpty {
-            guard let number = Double(trimmedAmount.replacingOccurrences(of: ",", with: ".")),
-                  number > 0 else {
-                saveErrorMessage = Self.amountNotPositiveMessage
-                return false
-            }
-            values = recorded.entry.values.filter { $0.fieldId != field.id }
-                + [EntryValueDTO(fieldId: field.id, value: trimmedAmount)]
-        }
-        let note = trimmedNotes.isEmpty ? nil : trimmedNotes
-        let movedTo = day.flatMap { $0 == recorded.entry.entryDate ? nil : $0 }
-        guard values != nil || note != nil || movedTo != nil else { return true }
-
-        relapseStates[categoryID] = .savingDetails(recorded)
-        do {
-            let updated = try await api.updateEntry(
-                id: recorded.entry.id,
-                EntryUpdateDTO(entryDate: movedTo, notes: note, values: values)
-            )
-            relapseStates[categoryID] = .recorded(
-                RelapseRecordedDTO(entry: updated, created: recorded.created)
-            )
-            place(updated)
-            await refreshStreak(categoryID: categoryID, api: api)
-            return true
-        } catch let error as APIClientError {
-            relapseStates[categoryID] = .recorded(recorded)
-            saveErrorMessage = error.userMessage
-            return false
-        } catch {
-            relapseStates[categoryID] = .recorded(recorded)
-            saveErrorMessage = Self.relapseDetailsFailedMessage
-            return false
-        }
-    }
-
-    /// The field the "how much" of a relapse is written to: the first number field in display order,
-    /// else the first duration.
-    func amountField(forCategory categoryID: Int) -> FieldDTO? {
-        let fields = (categories.first { $0.id == categoryID }?.fields ?? [])
-            .sorted { ($0.order, $0.id) < ($1.order, $1.id) }
-        return fields.first { $0.fieldType == .number } ?? fields.first { $0.fieldType == .duration }
+    /// Days of the category were marked, changed or cleared in the sheet: today's records and the streak are
+    /// read again. The line of the last tap goes: its relapse may be another one now, or gone.
+    func daysMarked(categoryID: Int) async {
+        relapseStates[categoryID] = .idle
+        await reloadAfterMark(categoryID: categoryID)
     }
 
     private func refreshStreak(categoryID: Int, api: TodayScreenAPI) async {
@@ -800,8 +891,12 @@ final class TodayViewModel: ObservableObject {
         do {
             let fetched = try await api.fetchEntries(startDate: today, endDate: today)
             if showsEntries(of: read) {
+                if shownDay != today {
+                    // The records counted so far are of another day.
+                    usageRead?.counted = [:]
+                    shownDay = today
+                }
                 showServerRows(fetched, read: read)
-                shownDay = today
                 cacheShownEntries(sentUnder: sentUnder)
             }
         } catch {
@@ -887,16 +982,18 @@ final class TodayViewModel: ObservableObject {
 
     /// The value list an edit sends: every value the record held, with the typed ones in place, a comma of
     /// a number read as a point and an emptied field left out. PATCH replaces the whole list, so a value
-    /// the form has no field for goes back as it was. Nil when a number field holds no number.
+    /// the form has no field for goes back as it was. Nil when a field holds what its kind cannot be.
     static func editedValues(
         _ typed: [Int: String], original: [EntryValueDTO], fields: [FieldDTO]
     ) -> [EntryValueDTO]? {
         var merged = Dictionary(original.map { ($0.fieldId, $0.value ?? "") }, uniquingKeysWith: { _, last in last })
-        for (fieldID, raw) in typed {
+        // What was typed into a field deleted meanwhile has nowhere to go.
+        for (fieldID, raw) in typed where merged[fieldID] != nil || fields.contains(where: { $0.id == fieldID }) {
             var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty, fields.first(where: { $0.id == fieldID })?.fieldType == .number {
-                text = text.replacingOccurrences(of: ",", with: ".")
-                guard Double(text) != nil else { return nil }
+            // A value nobody touched goes back as it was, readable or not.
+            if text != merged[fieldID] ?? "", let type = fields.first(where: { $0.id == fieldID })?.fieldType {
+                if type == .number { text = text.replacingOccurrences(of: ",", with: ".") }
+                guard FieldInputValue.isValid(text, type: type) else { return nil }
             }
             merged[fieldID] = text
         }

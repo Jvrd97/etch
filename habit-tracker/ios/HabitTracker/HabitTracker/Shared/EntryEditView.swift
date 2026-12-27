@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/339
+// summary: PHASE-03/339 — every kind of field has its own input; a time can be set on wheels
 // [review:need-review] PHASE-03/327 — words of the screen in Russian
 // [review:need-review] PHASE-01/35-ios-category-detail
 // summary: Shared entry components — generic EntryEditView over any EntryMutating VM, and EntrySummary "field: value" line builder
@@ -24,11 +26,10 @@ struct EntryEditView<Model: EntryMutating>: View {
                 if !sortedFields.isEmpty {
                     Section("Значения") {
                         ForEach(sortedFields) { field in
-                            LabeledContent(field.name) {
-                                TextField("Значение", text: valueBinding(fieldID: field.id))
-                                    .multilineTextAlignment(.trailing)
-                                    .keyboardType(field.fieldType == .number ? .decimalPad : .default)
-                            }
+                            FieldInput(
+                                field: field, value: valueBinding(fieldID: field.id), showsWheels: false,
+                                day: viewModel.editDraft?.entryDate ?? DeviceDay.today()
+                            )
                         }
                     }
                     .listRowBackground(DS.Palette.card)
@@ -54,10 +55,14 @@ struct EntryEditView<Model: EntryMutating>: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Сохранить") { Task { await save() } }
-                        .disabled(isSaving)
+                        .disabled(isSaving || !isReadable)
                 }
             }
         }
+    }
+
+    private var isReadable: Bool {
+        fields.allSatisfy { FieldInputValue.isValid(viewModel.editDraft?.values[$0.id] ?? "", type: $0.fieldType) }
     }
 
     private func valueBinding(fieldID: Int) -> Binding<String> {

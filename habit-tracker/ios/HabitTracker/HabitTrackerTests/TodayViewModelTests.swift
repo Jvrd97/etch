@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/333
+// summary: PHASE-03/333 — the tests of a relapse on another day and of its details moved to MarkDaysTests with the sheet that does them
 // [review:need-review] PHASE-01/05-ios-today-quick-entry, PHASE-01/38-ios-avoid-streaks, PHASE-01/210, PHASE-03/225, PHASE-03/242, PHASE-03/248, PHASE-03/256, PHASE-03/263, PHASE-03/294
 // summary: PHASE-03/294 — the double answers the table read and takes the day of a relapse; tests of the plus button (a step goes once, a tap while the first is in flight is dropped, offline it is queued under one key), of a relapse recorded on a chosen day and moved to another, and of the order of the cards by use
 // summary: PHASE-03/263 — two parallel loads (L2 answered, L1 failed late), empty screen refresh failure, real failing save for another action's error
@@ -27,6 +29,8 @@ final class MockTodayAPI: TodayScreenAPI {
     var categoriesResult: Result<[CategoryDTO], Error> = .success([])
     var entriesResult: Result<[EntryDTO], Error> = .success([])
     var createEntryResult: Result<EntryDTO, Error>?
+    /// Answers every create with an entry of its own, as the server does.
+    var echoesCreated = false
     var upsertChecklistResult: Result<EntryDTO, Error>?
     var streakResults: [Int: Result<CategoryStreakDTO, Error>] = [:]
     var avoidStreaksResult: Result<[CategoryStreakDTO], Error> = .success([])
@@ -99,6 +103,12 @@ final class MockTodayAPI: TodayScreenAPI {
         if let hook = duringCreateEntry {
             duringCreateEntry = nil
             await hook()
+        }
+        if echoesCreated {
+            return EntryDTO(
+                id: 1000 + createdEntries.count, categoryId: entry.categoryId, entryDate: entry.entryDate, notes: entry.notes,
+                values: entry.values
+            )
         }
         guard let result = createEntryResult else {
             throw APIClientError.invalidResponse
@@ -570,70 +580,6 @@ final class TodayViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.relapseState(forCategory: 1), .idle)
         XCTAssertTrue(viewModel.entries(forCategory: 1).isEmpty)
         XCTAssertEqual(viewModel.streak(forCategory: 1)?.currentStreak, 8)
-    }
-
-    func testRelapseDetailsPatchTheAmountOverTheTickTheServerWrote() async {
-        let api = MockTodayAPI()
-        api.categoriesResult = .success([
-            avoidCategory(fields: [
-                makeBooleanField(id: 11, name: "Did it"), makeNumberField(id: 10, name: "Count"),
-            ])
-        ])
-        let viewModel = makeViewModel(api: api)
-        await viewModel.load()
-        api.relapseResults = [
-            .success(recorded(values: [EntryValueDTO(fieldId: 11, value: "true")]))
-        ]
-        api.streakResults[1] = .success(
-            makeStreak(categoryID: 1, current: 0, best: 1, lastRelapse: Self.fixedToday)
-        )
-        await viewModel.recordRelapse(categoryID: 1)
-        api.updateEntryResult = .success(
-            EntryDTO(
-                id: 300, categoryId: 1, entryDate: Self.fixedToday, notes: "slipped",
-                values: [
-                    EntryValueDTO(fieldId: 11, value: "true"),
-                    EntryValueDTO(fieldId: 10, value: "3"),
-                ]
-            )
-        )
-
-        let saved = await viewModel.saveRelapseDetails(
-            categoryID: 1, amount: " 3 ", notes: " slipped "
-        )
-
-        XCTAssertTrue(saved)
-        let patch = api.updatedEntries.last
-        XCTAssertEqual(patch?.id, 300)
-        XCTAssertEqual(patch?.payload.notes, "slipped")
-        XCTAssertEqual(
-            patch?.payload.values,
-            [EntryValueDTO(fieldId: 11, value: "true"), EntryValueDTO(fieldId: 10, value: "3")],
-            "PATCH replaces the whole list, so the server's tick goes back with the amount"
-        )
-        guard case .recorded(let state) = viewModel.relapseState(forCategory: 1) else {
-            return XCTFail("expected the recorded state")
-        }
-        XCTAssertTrue(state.created)
-        XCTAssertEqual(state.entry.notes, "slipped")
-    }
-
-    func testRelapseDetailsRefuseAnAmountThatWouldTurnTheRelapseIntoACleanDay() async {
-        let api = MockTodayAPI()
-        api.categoriesResult = .success([avoidCategory()])
-        let viewModel = makeViewModel(api: api)
-        await viewModel.load()
-        api.relapseResults = [.success(recorded())]
-        api.streakResults[1] = .success(
-            makeStreak(categoryID: 1, current: 0, best: 1, lastRelapse: Self.fixedToday)
-        )
-        await viewModel.recordRelapse(categoryID: 1)
-
-        let saved = await viewModel.saveRelapseDetails(categoryID: 1, amount: "0", notes: "")
-
-        XCTAssertFalse(saved)
-        XCTAssertTrue(api.updatedEntries.isEmpty)
-        XCTAssertEqual(viewModel.saveErrorMessage, TodayViewModel.amountNotPositiveMessage)
     }
 
     func testReloadAfterMarkReadsTheDaysEntriesAndTheStreakOfThatCategory() async {
@@ -1252,91 +1198,6 @@ final class TodayViewModelTests: XCTestCase {
     }
 
     // MARK: Relapse on a day (#294)
-
-    private func loadedAvoid(_ api: MockTodayAPI) async -> TodayViewModel {
-        api.categoriesResult = .success([avoidCategory(fields: [makeBooleanField(id: 10, name: "Did it")])])
-        api.avoidStreaksResult = .success([makeStreak(categoryID: 1, current: 7, best: 12, lastRelapse: "2026-07-16")])
-        let viewModel = makeViewModel(api: api)
-        await viewModel.load()
-        return viewModel
-    }
-
-    private func pastRelapse(on day: String, entryID: Int = 301) -> RelapseRecordedDTO {
-        RelapseRecordedDTO(
-            entry: EntryDTO(id: entryID, categoryId: 1, entryDate: day, values: []), created: true
-        )
-    }
-
-    func testARelapseOnAChosenDayReachesTheServerAndTheStreakIsReadAgain() async {
-        let api = MockTodayAPI()
-        let viewModel = await loadedAvoid(api)
-        api.relapseResults = [.success(pastRelapse(on: "2026-07-20"))]
-        api.streakResults[1] = .success(makeStreak(categoryID: 1, current: 3, best: 12, lastRelapse: "2026-07-20"))
-
-        let recorded = await viewModel.recordRelapse(categoryID: 1, on: "2026-07-20")
-
-        XCTAssertTrue(recorded)
-        XCTAssertEqual(api.relapseDates, ["2026-07-20"])
-        XCTAssertEqual(viewModel.streak(forCategory: 1)?.lastRelapseDate, "2026-07-20")
-        XCTAssertEqual(viewModel.streak(forCategory: 1)?.currentStreak, 3)
-        XCTAssertTrue(viewModel.entries(forCategory: 1).isEmpty, "a relapse of Thursday is not a record of today")
-        guard case .recorded(let state) = viewModel.relapseState(forCategory: 1) else {
-            return XCTFail("expected the recorded state")
-        }
-        XCTAssertEqual(state.entry.entryDate, "2026-07-20")
-    }
-
-    func testTodayChosenOnTheCalendarIsSentAsNoDay() async {
-        let api = MockTodayAPI()
-        let viewModel = await loadedAvoid(api)
-        api.relapseResults = [.success(recorded())]
-
-        await viewModel.recordRelapse(categoryID: 1, on: Self.fixedToday)
-
-        XCTAssertEqual(api.relapseDates, [nil], "the server decides what today is")
-    }
-
-    func testARetryOfTheSameDayKeepsTheKeyAndAnotherDayTakesANewOne() async {
-        let api = MockTodayAPI()
-        let viewModel = await loadedAvoid(api)
-        api.relapseResults = Array(repeating: .failure(APIClientError.timeout), count: 3)
-
-        await viewModel.recordRelapse(categoryID: 1, on: "2026-07-20")
-        await viewModel.recordRelapse(categoryID: 1, on: "2026-07-20")
-        await viewModel.recordRelapse(categoryID: 1, on: "2026-07-19")
-
-        XCTAssertEqual(api.relapseCalls[0].key, api.relapseCalls[1].key, "a retry is the same relapse")
-        XCTAssertNotEqual(api.relapseCalls[1].key, api.relapseCalls[2].key, "Thursday after Friday is another one")
-    }
-
-    func testARecordedRelapseMovesToAnotherDayAndLeavesTodaysList() async {
-        let api = MockTodayAPI()
-        let viewModel = await loadedAvoid(api)
-        api.relapseResults = [.success(recorded())]
-        await viewModel.recordRelapse(categoryID: 1)
-        XCTAssertEqual(viewModel.entries(forCategory: 1).count, 1)
-        api.updateEntryResult = .success(EntryDTO(id: 300, categoryId: 1, entryDate: "2026-07-17", values: []))
-        api.streakResults[1] = .success(makeStreak(categoryID: 1, current: 6, best: 12, lastRelapse: "2026-07-17"))
-
-        let saved = await viewModel.saveRelapseDetails(categoryID: 1, amount: "", notes: "", day: "2026-07-17")
-
-        XCTAssertTrue(saved)
-        XCTAssertEqual(api.updatedEntries.map(\.payload.entryDate), ["2026-07-17"])
-        XCTAssertTrue(viewModel.entries(forCategory: 1).isEmpty)
-        XCTAssertEqual(viewModel.streak(forCategory: 1)?.currentStreak, 6)
-    }
-
-    func testTheSameDayInTheDetailsSendsNothing() async {
-        let api = MockTodayAPI()
-        let viewModel = await loadedAvoid(api)
-        api.relapseResults = [.success(recorded())]
-        await viewModel.recordRelapse(categoryID: 1)
-
-        let saved = await viewModel.saveRelapseDetails(categoryID: 1, amount: "", notes: "", day: Self.fixedToday)
-
-        XCTAssertTrue(saved)
-        XCTAssertTrue(api.updatedEntries.isEmpty)
-    }
 
     // MARK: Order by use (#294)
 

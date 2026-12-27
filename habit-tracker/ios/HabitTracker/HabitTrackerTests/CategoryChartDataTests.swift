@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/332
+// summary: PHASE-03/332 — metrics of a category, the first one with data, spent time in minutes
 // [review:need-review] PHASE-01/36-ios-category-charts
 // summary: unit tests for pure category-chart helpers — parity with web chart-data/chart-utils (series/axes/units, value parsing, per-day points, period slicing, cumulate, checklist bars, streaks)
 import XCTest
@@ -47,7 +49,7 @@ final class CategoryChartDataTests: XCTestCase {
         XCTAssertEqual(series[0].unit, "km")
         XCTAssertEqual(series[0].axis, .left)
         XCTAssertEqual(series[1].fieldId, 11)
-        XCTAssertEqual(series[1].unit, "min")
+        XCTAssertEqual(series[1].unit, "мин")
         XCTAssertEqual(series[1].axis, .right)
     }
 
@@ -75,6 +77,46 @@ final class CategoryChartDataTests: XCTestCase {
         XCTAssertEqual(CategoryChart.parseCellValue(fieldType: .time, raw: "01:30"), 90)
         XCTAssertEqual(CategoryChart.parseCellValue(fieldType: .time, raw: "00:45:30"), 45.5)
         XCTAssertNil(CategoryChart.parseCellValue(fieldType: .time, raw: "later"))
+    }
+
+    func testASpentTimeIsReadInMinutes() {
+        XCTAssertEqual(CategoryChart.parseCellValue(fieldType: .duration, raw: "90"), 1.5)
+        XCTAssertNil(CategoryChart.parseCellValue(fieldType: .duration, raw: "1m"))
+    }
+
+    // MARK: - Metrics
+
+    private func category(_ fields: [FieldDTO], display: String = "form") -> CategoryDTO {
+        CategoryDTO(id: 1, name: "Crunches", icon: nil, color: nil, displayMode: display, isActive: true, fields: fields)
+    }
+
+    func testATickBesideANumberDoesNotHideTheNumber() {
+        let quantity = makeField(id: 1, name: "Quantity", type: .number, order: 0)
+        let legUp = makeField(id: 2, name: "Leg up", type: .boolean, order: 1)
+        let crunches = category([legUp, quantity])
+        let metrics = CategoryChart.metrics(of: crunches)
+        XCTAssertEqual(metrics.map(\.title), ["Quantity", "Leg up"])
+        let days = [TableDayDTO(date: "2026-12-27", cells: [cell(1, 1, "40"), cell(1, 2, "false")])]
+        XCTAssertEqual(CategoryChart.firstMetric(of: metrics, days: days, category: crunches)?.id, "field-1")
+        XCTAssertEqual(CategoryChart.metrics(of: category([legUp, quantity], display: "checklist")).first?.id, "marks")
+    }
+
+    func testTheChartOpensOnTheFirstMetricWithSomethingRecorded() {
+        let weight = makeField(id: 1, name: "Вес", type: .number, order: 0)
+        let spent = makeField(id: 2, name: "Время", type: .duration, order: 1)
+        let plank = category([weight, spent])
+        let metrics = CategoryChart.metrics(of: plank)
+        let days = [TableDayDTO(date: "2026-12-27", cells: [cell(1, 1, nil), cell(1, 2, "60"), cell(9, 1, "5")])]
+        XCTAssertEqual(CategoryChart.firstMetric(of: metrics, days: days, category: plank)?.id, "field-2")
+        XCTAssertEqual(CategoryChart.firstMetric(of: metrics, days: [], category: plank)?.id, "field-1")
+        XCTAssertNil(CategoryChart.firstMetric(of: [], days: days, category: category([notesField])))
+    }
+
+    func testAxisWordsFollowWhatTheFieldMeasures() {
+        XCTAssertEqual(ChartValueKind.amount.label(2.5), "2,5")
+        XCTAssertEqual(ChartValueKind.minutes.label(45), "45 мин")
+        XCTAssertEqual(ChartValueKind.clock.label(450), "07:30")
+        XCTAssertFalse(ChartValueKind.clock.addsUp, "two bedtimes have no sum")
     }
 
     // MARK: - buildChartData

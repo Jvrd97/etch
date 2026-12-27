@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/334
+// summary: PHASE-03/334 — refused credentials of the model are said as «AI отключён», not as «try again»
 // [review:need-review] PHASE-01/212, PHASE-03/230, PHASE-03/329
 // summary: chat screen state — the open conversation and its stored messages, one streamed turn folded from SSE events (answer text kept apart from progress, text before a retrieval dropped, a late event of an older turn or conversation ignored), refusals with their machine codes, history with guarded deletion and a notice tied to its conversation, and proposed plans with a per-row selection
 // summary: PHASE-03/329 — the person can stop an answer (what came stays, the server's open row is closed so the next message is not refused) and ask the failed question again; a question that left once is looked up on the server before it leaves again, so an answered one is shown and not asked twice; an answer cut before `done` is a failure that keeps its text; a conversation the server holds open is read until it closes, while the chat is on screen; a message that did not leave comes back to the field; one model per process, so neither another tab nor the Face ID lock takes the draft or the answer; everything here belongs to one server: when Settings name another one it is forgotten, and nothing of it is sent there; ready questions of an empty chat; dictation into the draft; what VoiceOver says when an answer ends; every message in Russian
@@ -174,6 +176,7 @@ final class ChatViewModel: ObservableObject {
         "backend_failed": "Модель не смогла ответить.",
         "first_delta_timeout": "Модель не начала отвечать, и сервер её остановил.",
         "turn_timeout": "Ответ не уложился в отведённое время и был остановлен.",
+        "llm_access_refused": "AI на сервере отключён: нужен новый токен Claude. Повтор не поможет.",
         "chat_slots_busy": "Сейчас идут другие разговоры. Попробуйте через минуту.",
     ]
     static let interruptedText = "Ответ не закончен: показано то, что успело прийти."

@@ -1025,3 +1025,18 @@ Avoid-стрик карточка «N дней чистый» на экране 
 - `HabitTrackerTests/ChatServerChangeTests.swift` (new); `ChatTurnTests`, `ChatViewModelTests`, `VoiceTextTests`, `DailySummaryViewModelTests` (mod).
 
 В симуляторе с поддельным сервером под двумя адресами: после смены адреса на второй ушли только чтения его собственного разговора. Не проверено: живой микрофон на телефоне, диктовка числа настоящим распознавателем.
+
+## 2026-12-27 — PHASE-03/332–339: просьбы владельца со снимков экрана
+
+Два ревью нашли 27 ошибок, все исправлены с тестами. Удалены `RelapseWhenSheet.swift` и `RelapseDetailsSheet.swift`: их заменила отметка дней.
+
+- **#333, несколько дней сразу.** `Features/MarkDays/{MarkDaysSheet,MarkDaysViewModel}.swift` (new), `DayCalendar.swift` (mod): дни выбираются в месяце, у каждого свои ответы, вопросы — поля самой привычки. «Так же на все дни», правка и снятие отмеченного дня. `RelapseHistoryView`, `RelapseHistoryViewModel`, `APIClient+Today` (mod).
+- **#335, поля через карандаш.** `Features/Fields/{FieldsEditorSheet,FieldsEditorViewModel,FieldRules,CategoryChanges}.swift` (new). `CategoryChanges` рассказывает всем экранам о новых полях и записях, поэтому лишних чтений нет. `TodayDaySheet`, `TodayEntryEditSheet`, `QuickEntrySheet` (new), `EntryEditView`, `CategoriesView`, `CategoriesViewModel`, `CategoryDetailView` (mod).
+- **#336, столбик сразу и переезд карточек.** `Features/Charts/DayCells.swift` (new): сегодняшний столбик считается из записей на телефоне. `TodayViewModel`, `TodayOrdering`, `TodayView`, `TodayNumberCard`, `TodayGlance`, `SparkBars`, `DesignSystem` (mod): карточка едет на новое место через 1,1 с после последнего нажатия и не едет, пока человек набирает число.
+- **#332, пустой график.** `CategoryChartData`, `CategoryChartView`, `CategoryDetailViewModel`, `TrendSeries`, `ChartsViewModel` (mod): графики есть у чисел, времени и галочек; длительность — в минутах и секундах.
+- **#339, барабаны.** `Shared/{TimeWheels,FieldInput,FieldInputValue}.swift` (new), `ValueText`, `TodayQuickAdd` (mod): ввод рукой остался, «1m», «1:30» и «90» читаются.
+- **#338, поиск.** `Shared/HabitSearch.swift` (new): «Сегодня» и «Категории». Поиск открыт до «Отмены», крестик только стирает.
+- **#334, слова об отказе AI.** `APIClient`, `APIClient+Chat`, `DTOs`, `ChatViewModel`, `WorkoutFormat`, `WeekFormat` (mod).
+- Тесты: `MarkDaysTests`, `FieldInputTests`, `TodayMotionTests` (new); `CategoryChartDataTests`, `CategoryDetailViewModelTests`, `ChatTurnTests`, `EtchRefreshTests`, `TodayDetailViewModelsTests`, `TodayViewModelTests`, `WeekFormatTests`, `WeekViewModelTests` (mod).
+
+Весь набор: 1539, 0 падений. В симуляторе на своём сервере пройдены все экраны, в том числе крупным шрифтом. Не проверено: настоящий телефон, VoiceOver на слух, живой ответ AI.

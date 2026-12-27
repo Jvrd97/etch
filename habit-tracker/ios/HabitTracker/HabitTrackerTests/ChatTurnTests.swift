@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/334
+// summary: PHASE-03/334 — a question refused for the token is not shown twice after a repeat
 // [review:need-review] PHASE-03/329
 // summary: tests for what a person can do with a chat turn — stop it and keep the text, write the next question meanwhile, get back a question that did not leave, repeat a failed one without a second bubble and without asking twice what the server has answered (also after a repeat without the network), wait for an answer the server holds open (read again only while the chat is on screen), leave the screen or meet the Face ID lock, tap a ready question, dictate into the draft, hear the end of an answer in VoiceOver
 import SwiftUI
@@ -215,6 +217,16 @@ final class ChatTurnTests: XCTestCase {
         XCTAssertEqual(viewModel.messages.count, 4)
         XCTAssertEqual(questionsOnScreen, ["Как я спал?"])
         XCTAssertEqual(answersOnScreen, ["Хорошо"])
+    }
+
+    /// The token of the server is refused before the first word, with the question already stored.
+    func testAQuestionRefusedForTheTokenIsNotShownTwiceAfterARepeat() async {
+        api.turnFailure = ChatTurnRefusal(status: 503, code: "llm_access_refused")
+        api.details[id] = stored("Как я спал?", answer: "", status: ChatMessageDTO.failedStatus)
+        ask("Как я спал?")
+        await waitUntil { viewModel.turn == nil }
+        XCTAssertEqual(questionsOnScreen, ["Как я спал?"])
+        XCTAssertFalse(ChatTurnRefusal(status: 503, code: "Chat is not configured").isStored)
     }
 
     func testAnAnswerFinishedBehindABrokenConnectionIsShownAndNotAskedAgain() async {

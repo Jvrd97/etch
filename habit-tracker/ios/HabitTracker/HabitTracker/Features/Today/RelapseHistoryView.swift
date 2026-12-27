@@ -1,23 +1,43 @@
+// [review:need-review] PHASE-03/333
+// summary: PHASE-03/333 — «Отметить дни» opens the calendar for several days at once; the latest relapses show what was written about them and open for a change
 // [review:need-review] PHASE-01/210
 // summary: relapse history of an avoid category (pushed from the streak card) — current and best streak, last relapse, relapse days in the last 7 and 30 days from the server's today, average gap, trend against the month before, a Swift Charts history for the chosen period, the weekday split and the latest relapse days
 import Charts
 import SwiftUI
 
 struct RelapseHistoryView: View {
-    let category: CategoryDTO
-    @StateObject private var viewModel: RelapseHistoryViewModel
+    /// The days the marking sheet opens with.
+    private struct Marking: Identifiable {
+        let days: Set<String>
+        var id: String { days.sorted().joined() }
+    }
 
-    init(category: CategoryDTO, viewModel: @autoclosure @escaping () -> RelapseHistoryViewModel) {
-        self.category = category
+    @StateObject private var viewModel: RelapseHistoryViewModel
+    @State private var marking: Marking?
+
+    init(viewModel: @autoclosure @escaping () -> RelapseHistoryViewModel) {
         _viewModel = StateObject(wrappedValue: viewModel())
     }
 
     var body: some View {
         content
-            .navigationTitle(category.name)
+            .navigationTitle(viewModel.category.name)
             .navigationBarTitleDisplayMode(.inline)
             .dsScreenBackground()
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { marking = Marking(days: []) } label: {
+                        Label("Отметить дни", systemImage: "calendar.badge.plus")
+                    }
+                    .accessibilityIdentifier("relapses.mark.toolbar")
+                }
+            }
             .task { await viewModel.load() }
+            .sheet(item: $marking) { marking in
+                MarkDaysSheet(viewModel: .live(category: viewModel.category, days: marking.days)) {
+                    Task { await viewModel.load() }
+                }
+            }
     }
 
     @ViewBuilder
@@ -34,6 +54,16 @@ struct RelapseHistoryView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: DS.Spacing.lg) {
                         statsCard(history: history, summary: summary)
+                        Button { marking = Marking(days: []) } label: {
+                            Label("Отметить дни", systemImage: "calendar.badge.plus")
+                                .font(DS.Typography.card)
+                                .foregroundStyle(DS.Palette.lime)
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                                .background(DS.Palette.lime.opacity(0.12), in: Capsule())
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("relapses.mark")
                         trendLine(summary.trend)
                         chartCard
                         weekdayCard(summary: summary)
@@ -201,9 +231,29 @@ struct RelapseHistoryView: View {
                         .foregroundStyle(DS.Palette.textSecondary)
                 } else {
                     ForEach(viewModel.recentDays, id: \.self) { day in
-                        Text("\(RelapseAnalysis.formatDay(day)), \(RelapseAnalysis.formatWeekday(day))")
-                            .font(DS.Typography.body)
-                            .foregroundStyle(DS.Palette.textPrimary)
+                        Button { marking = Marking(days: [day]) } label: {
+                            HStack(spacing: DS.Spacing.sm) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("\(RelapseAnalysis.formatDay(day)), \(RelapseAnalysis.formatWeekday(day))")
+                                        .font(DS.Typography.body)
+                                        .foregroundStyle(DS.Palette.textPrimary)
+                                    if let details = viewModel.details(of: day) {
+                                        Text(details)
+                                            .font(DS.Typography.caption)
+                                            .foregroundStyle(DS.Palette.textSecondary)
+                                            .multilineTextAlignment(.leading)
+                                    }
+                                }
+                                Spacer(minLength: 0)
+                                Image(systemName: "pencil")
+                                    .foregroundStyle(DS.Palette.textDisabled)
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Открыть и поправить")
+                        .accessibilityIdentifier("relapses.day.\(day)")
                     }
                 }
             }

@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/333
+// summary: PHASE-03/333 — the entries of one category are asked for whole, not the first hundred
 // [review:need-review] PHASE-01/36-ios-category-charts, PHASE-01/38-ios-avoid-streaks, PHASE-01/37-ios-insights, PHASE-01/39-server-idempotency-key-entries, PHASE-01/208, PHASE-03/225
 // summary: URLSession async/await HTTP client; /api/v1 JSON; EntriesAPI/CategoryDetailAPI refine a shared EntryMutationAPI base (list/patch/delete); CategoryDetailAPI exposes GET /table; TodayAPI adds GET /categories/{id}/streak; InsightsAPI adds POST/GET /insights; createEntry forwards an optional Idempotency-Key header; request helpers are internal for APIClient+<Feature>.swift extensions; APIClient.live() is the single production factory
 // [review:need-review] PHASE-03/310
@@ -293,10 +295,15 @@ extension APIClient: TodayAPI, TableAPI, CategoriesAPI, EntriesAPI, JournalAPI, 
         try await getJSON(path: "/categories/\(categoryId)/streak", query: [])
     }
 
+    /// The whole history: the server sets no ceiling of its own, and a day cut off would look unmarked.
+    private static let categoryEntriesLimit = 100_000
+
     func fetchEntries(categoryId: Int?) async throws -> [EntryDTO] {
         var query: [URLQueryItem] = []
         if let categoryId {
             query.append(URLQueryItem(name: "category_id", value: String(categoryId)))
+            // Without it the server answers the first hundred, and a history would end there unsaid.
+            query.append(URLQueryItem(name: "limit", value: String(Self.categoryEntriesLimit)))
         }
         return try await getJSON(path: "/entries", query: query)
     }

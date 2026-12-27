@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/334
+// summary: PHASE-03/334 — the words for a model the server cannot reach
 // [review:need-review] PHASE-03/229, PHASE-03/243, PHASE-03/261, PHASE-03/262
 // summary: tests of the Week vocabulary (a day's outcome from the server's flags, the server's day cut at the day-start hour, a week that has ended since it was cached, a timeout that is a slow model and not a missing network) — minutes as hours, signed changes with the real minus, counts with Russian plurals, dates by hand, the note under an unfinished week, health values by unit, the emptiness test mirrored from the server, error and narrative texts by status
 import XCTest
@@ -246,7 +248,7 @@ final class WeekFormatTests: XCTestCase {
         XCTAssertEqual(WeekFormat.narrativeMessage(for: .unexpectedStatus(502)), "Модель не ответила. Повторите позже.")
         XCTAssertEqual(
             WeekFormat.narrativeMessage(for: .unexpectedStatus(503)),
-            "Итог от ИИ выключен: на сервере не настроена модель."
+            "Итог от ИИ выключен: у сервера нет доступа к модели."
         )
         XCTAssertEqual(
             WeekFormat.narrativeMessage(for: .transport(code: -1009)),
