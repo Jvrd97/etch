@@ -1,6 +1,6 @@
 # [review:need-review] PHASE-03/92, PHASE-03/325
 # summary: training persistence — one row per date with what was planned, done, skipped and set aside as the minimum, the recompute that writes `training_state` as a snapshot and carries the authored progression through untouched, the complaints that gate a suggestion, and the personal records
-# summary: PHASE-03/325 — read_snapshot(), the same fold without the write, for a reader that must store nothing; claim_training_day() and hold_training_day() for a writer that has to know what was in the day before it, and a first write that does not collide with another one
+# summary: PHASE-03/325 — read_snapshot(), the same fold without the write, for a reader that must store nothing; claim_training_day() and hold_training_day() for a writer that has to know what was in the day before it, and a write that neither collides with another first one nor updates a row a status taken back has just deleted
 """
 Database access for training.
 
@@ -94,18 +94,22 @@ async def claim_training_day(db: AsyncSession, on: date) -> tuple[TrainingDay, b
     The insert tolerates a concurrent one, as `ensure_day` does: the person and
     the plan may both be the first to write the day, and the second of them must
     find the row of the first instead of failing on its key.
+
+    Unlike a day, this row can also go away: a plan taken back deletes the one it
+    created. An insert that met the row and a lock that no longer finds it mean
+    exactly that, and the date is claimed again.
     """
-    inserted = await db.execute(
-        pg_insert(TrainingDay)
-        .values(day_date=on)
-        .on_conflict_do_nothing(index_elements=["day_date"])
-        .returning(TrainingDay.day_date)
-    )
-    created = inserted.scalar_one_or_none() is not None
-    row = await hold_training_day(db, on)
-    if row is None:  # pragma: no cover - the insert either lands or conflicts
-        raise RuntimeError(f"training of {on.isoformat()} vanished after its insert")
-    return row, created
+    while True:
+        inserted = await db.execute(
+            pg_insert(TrainingDay)
+            .values(day_date=on)
+            .on_conflict_do_nothing(index_elements=["day_date"])
+            .returning(TrainingDay.day_date)
+        )
+        created = inserted.scalar_one_or_none() is not None
+        row = await hold_training_day(db, on)
+        if row is not None:
+            return row, created
 
 
 def is_empty(row: TrainingDay) -> bool:
@@ -160,8 +164,12 @@ async def upsert_training_day(
     different times: `/day-open` plans in the morning and knows nothing about
     what happened, `/day-close` records the fact in the evening and must not
     erase the plan by omitting it.
+
+    The row is held from the read to the write. A plan taken back at the same
+    moment deletes the row it created, and an update of a row read without the
+    lock would find nothing and lose what the person has just written.
     """
-    row = await get_training_day(db, on)
+    row = await hold_training_day(db, on)
     if row is None:
         row, _ = await claim_training_day(db, on)
 

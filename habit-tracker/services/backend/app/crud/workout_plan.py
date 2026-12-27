@@ -273,8 +273,7 @@ async def save_plan(
         done.setdefault(one["name"], []).append(one["done_sets"])
 
     plan = held or WorkoutPlan(day_date=on)
-    # Before the movements are replaced: what the plan has in the day is counted
-    # from the old ones.
+    # Before the plan is rewritten: what it has in the day is counted from it.
     await _move(db, plan, status)
     plan.source = source
     plan.title = content.title

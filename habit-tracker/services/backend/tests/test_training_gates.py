@@ -1,6 +1,7 @@
 # [review:need-review] PHASE-03/92, PHASE-03/325
 # summary: the gates of `/train` — an open shoulder complaint takes pull-ups out of the offer and closing it puts them back, a heavy pattern trained yesterday is not offered today, sixteen sets close a pattern, two near-failure days soften the week and two skipped days cut the volume of the return
 # summary: PHASE-03/325 — the widened catalogue keeps the twelve old names, a reason names the area of the catalogue and never the words of the complaint, and a written name is matched through case, «ё» and an added detail
+# summary: PHASE-03/325, round 3 — an area is recognised by the words people use («лодыжка», «низ спины», «мениск»), an area nobody recognised fires a gate of its own instead of silence, and a movement under its everyday name is the movement of the catalogue with its pattern
 """Гейты подбора: что убирается из предложения и по какой причине."""
 
 from datetime import date
@@ -9,9 +10,10 @@ import pytest
 
 from app.models.training import PATTERNS
 from app.training.gates import (
-    AREA_STEMS,
+    AREA_WORDS,
     CATALOGUE,
     GATE_COMPLAINT,
+    GATE_COMPLAINT_UNKNOWN,
     GATE_HEAVY_48H,
     GATE_NEAR_FAILURE,
     GATE_RETURN,
@@ -22,6 +24,7 @@ from app.training.gates import (
     RIR_SOFT,
     WEEK_SETS_LIMIT,
     complaint_reason,
+    pattern_of,
     suggest,
 )
 from app.training.state import TrainingSnapshot, week_start
@@ -196,6 +199,13 @@ KNEE = ("правое колено",)
         ("австралийские тяги + подтягивания", "pull"),
         ("подтягивания, потом австралийские тяги", "pull"),
         ("австралийские подтягивания и подтягивания", "pull"),
+        ("подтягивание", "pull"),
+        ("жим гантелей", "push"),
+        ("жим гантелей сидя", "push"),
+        ("жим лёжа", "push"),
+        ("брусья", "push"),
+        ("отжимание на брусьях", "push"),
+        ("подтягивания3х8", "pull"),
     ],
 )
 def test_a_written_movement_is_closed(name: str, pattern: str) -> None:
@@ -212,6 +222,7 @@ def test_a_written_movement_is_closed(name: str, pattern: str) -> None:
         ("австралийские тяги", "pull"),
         # The same movement under its other name, not a detail of «подтягивания».
         ("Австралийские подтягивания", "pull"),
+        ("австралийское подтягивание", "pull"),
         ("бильярд", "cardio"),
     ],
 )
@@ -219,9 +230,55 @@ def test_a_written_movement_stays_open(name: str, pattern: str) -> None:
     assert complaint_reason(name, pattern, SHOULDER) is None
 
 
+@pytest.mark.parametrize(
+    ("name", "asked", "complaint"),
+    [
+        # The pattern of the request does not matter for a name that is known.
+        ("бег", "cardio", "колено"),
+        ("Бег 5 км", "legs", "колено"),
+        ("пробежка", "cardio", "голеностоп"),
+        ("выпады", "legs", "колено"),
+        ("болгарские выпады", "legs", "колено"),
+        ("приседания со штангой", "legs", "колено"),
+        ("полуприсед", "legs", "колено"),
+        ("100 приседаний", "legs", "колено"),
+        ("пауза в приседе", "legs", "колено"),
+        ("становая тяга", "legs", "поясница"),
+        ("румынская становая тяга", "pull", "поясница"),
+        ("гребля", "cardio", "поясница"),
+        ("скручивание", "core", "поясница"),
+    ],
+)
+def test_an_everyday_name_is_closed_as_the_movement_is(
+    name: str, asked: str, complaint: str
+) -> None:
+    assert complaint_reason(name, asked, (complaint,)) is not None
+
+
+@pytest.mark.parametrize(
+    "name", ["ходьба на беговой дорожке", "велосипед, избегая холмов", "самбег"]
+)
+def test_a_word_that_only_holds_a_name_is_not_the_movement(name: str) -> None:
+    assert complaint_reason(name, "cardio", KNEE) is None
+    assert pattern_of(name, "cardio") == "cardio"
+
+
+def test_the_pattern_of_a_known_name_is_the_catalogues() -> None:
+    assert pattern_of("бег", "cardio") == "run"
+    assert pattern_of("Становая тяга", "pull") == "legs"
+    assert pattern_of("бильярд", "cardio") == "cardio"
+    # The bars alone are the dips; what else is done on them is not.
+    assert pattern_of("брусья", "core") == "push"
+    assert pattern_of("подъём ног на брусьях", "core") == "core"
+    # A line of two movements keeps the asked pattern if one of them has it.
+    assert pattern_of("присед + жим гантелей", "push") == "push"
+    assert pattern_of("присед + жим гантелей", "legs") == "legs"
+    assert pattern_of("присед + жим гантелей", "core") != "core"
+
+
 def test_an_unknown_name_is_closed_when_its_whole_pattern_is() -> None:
-    # Both runs of the catalogue load the knee, so «бег» under any name does.
-    for name in ("бег", "пробежка", "кросс по парку"):
+    # Both runs of the catalogue load the knee, so a run under any name does.
+    for name in ("кросс", "трейл", "кросс по парку"):
         reason = complaint_reason(name, "run", KNEE)
         assert reason is not None, name
         assert "колено" in reason
@@ -251,6 +308,24 @@ def test_an_unknown_name_is_closed_when_its_whole_pattern_is() -> None:
         ("подвернул голеностопный", "скакалка"),
         ("защемило шею", "скручивания"),
         ("шейный отдел", "скручивания"),
+        ("левое_плечо", PULLUPS),
+        ("лодыжка", "скакалка"),
+        ("опухла щиколотка", "лёгкий бег"),
+        ("спина", "румынская тяга"),
+        ("низ спины", "гребной тренажёр"),
+        ("тянет спину", "скручивания"),
+        ("крестец", "румынская тяга"),
+        ("боль в крестце", "румынская тяга"),
+        ("боль в надколеннике", "присед"),
+        ("мениск", "лёгкий бег"),
+        ("кисть", "отжимания"),
+        ("боль в кистях", "отжимания с колен"),
+        ("кистевой сустав", "отжимания"),
+        # Doubt is settled towards closing: the upper back is not the whole of it.
+        ("верх и низ спины", "румынская тяга"),
+        ("верх спины и поясница", "румынская тяга"),
+        ("болит спина, сильнее вверху", "румынская тяга"),
+        ("верх спины, иногда отдаёт в нижнюю часть", "румынская тяга"),
     ],
 )
 def test_an_inflected_complaint_fires_the_gate(complaint: str, name: str) -> None:
@@ -270,6 +345,15 @@ def test_an_inflected_complaint_fires_the_gate(complaint: str, name: str) -> Non
         "протеиновый шейк",
         "пояс",
         "локация",
+        "порезался кисточкой",
+        "киста",
+        "после спинальной анестезии",
+        "спиннинг",
+        "верх спины",
+        "верхняя часть спины",
+        "вверху спины",
+        "грудной отдел спины",
+        "грудной отдел",
         "",
     ],
 )
@@ -277,9 +361,33 @@ def test_a_word_that_only_looks_like_an_area_closes_nothing(complaint: str) -> N
     assert suggest(snapshot(open_complaints=(complaint,))).excluded == ()
 
 
-def test_every_area_of_the_catalogue_has_its_stems() -> None:
+def test_every_area_of_the_catalogue_has_its_words() -> None:
     used = {area for one in CATALOGUE for area in one.areas}
 
-    assert used == set(AREA_STEMS)
+    assert used == set(AREA_WORDS)
     for area in used:
         assert suggest(snapshot(open_complaints=(area,))).excluded, area
+
+
+def test_an_area_nobody_recognised_is_said_out_loud() -> None:
+    # Silence would read as «нагрузка проверена»: the gate says it was not.
+    offer = suggest(snapshot(open_complaints=("тазобедренный сустав",)))
+
+    (gate,) = offer.gates
+    assert gate.code == GATE_COMPLAINT_UNKNOWN
+    assert "не распознана" in gate.reason
+    assert "проверь план сам" in gate.reason
+    # Stored with the plan and read by the MCP client, as every reason is.
+    assert "тазобедренный" not in gate.reason
+    assert offer.excluded == ()
+    assert PULLUPS in offer.exercises
+
+
+def test_a_recognised_complaint_does_not_hide_an_unrecognised_one() -> None:
+    offer = suggest(snapshot(open_complaints=("левое плечо", "бедро", "верх спины")))
+
+    assert [gate.code for gate in offer.gates].count(GATE_COMPLAINT_UNKNOWN) == 1
+    assert GATE_COMPLAINT in fired(offer.gates)
+
+    known = suggest(snapshot(open_complaints=("левое плечо", "колено")))
+    assert GATE_COMPLAINT_UNKNOWN not in fired(known.gates)

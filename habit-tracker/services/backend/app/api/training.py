@@ -1,6 +1,7 @@
 # [review:need-review] PHASE-03/92, PHASE-03/325
 # summary: GET/PUT /training/state (the snapshot recomputed on every read, plus the gated suggestion), GET/POST/PATCH /body-complaints (a symptom opens a gate, closing it reopens the movements) and GET/POST /personal-records
 # summary: PHASE-03/325 — /training/plan/{date}: the read with the movements allowed that day, the proposal by the model (409 taken, 503 no backend, 502 unusable answer), the write of a person's plan and the acceptance of a proposed one (422 on a movement a complaint closed), its status and its progress; no wish, complaint or answer reaches a log line
+# summary: PHASE-03/325, round 3 — a finished training is not replaced by PUT (409, back to `accepted` first), a known movement is stored under the pattern of the catalogue, and a body whose refusal cannot be printed back is a 422 without the echo
 """
 Ручки тренировки.
 
@@ -20,11 +21,15 @@
 """
 
 import logging
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Coroutine, Iterable, Sequence
 from datetime import date
+from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_llm_client
@@ -68,11 +73,45 @@ from app.schemas.workout_plan import (
     WorkoutProposeIn,
     WorkoutStatusIn,
 )
-from app.training.gates import Suggestion, complaint_reason, suggest
+from app.training.gates import Suggestion, complaint_reason, pattern_of, suggest
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(tags=["training"])
+
+class PrintableRefusalRoute(APIRoute):
+    """
+    A 422 that survives the value it refuses.
+
+    FastAPI echoes the refused `input` in the answer, and half of a surrogate
+    pair or a NaN, both of which JSON text can carry in, cannot be written back
+    out: the refusal itself failed and the client got a 500. Such an echo is
+    dropped; every other refusal is answered exactly as before.
+    """
+
+    def get_route_handler(
+        self,
+    ) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handle = super().get_route_handler()
+
+        async def answer(request: Request) -> Response:
+            try:
+                return await handle(request)
+            except RequestValidationError as error:
+                try:
+                    return await request_validation_exception_handler(request, error)
+                except ValueError:  # UnicodeEncodeError is one as well
+                    silent = [
+                        {key: value for key, value in one.items() if key != "input"}
+                        for one in error.errors()
+                    ]
+                    return await request_validation_exception_handler(
+                        request, RequestValidationError(silent)
+                    )
+
+        return answer
+
+
+router = APIRouter(tags=["training"], route_class=PrintableRefusalRoute)
 
 
 def _suggestion(offer: Suggestion) -> SuggestionResponse:
@@ -332,6 +371,18 @@ def _refuse_if_taken(row: WorkoutPlan | None) -> None:
         )
 
 
+def _refuse_if_done(row: WorkoutPlan | None) -> None:
+    """409 for a write over a finished training: it would take the fact away."""
+    if row is not None and row.status == WORKOUT_DONE:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Тренировка этого дня уже отмечена сделанной. Чтобы изменить "
+                "план, сначала верни его в работу: статус accepted."
+            ),
+        )
+
+
 def _refuse_if_closed(
     movements: Iterable[tuple[str, str]], complaints: Sequence[str]
 ) -> None:
@@ -448,20 +499,32 @@ async def put_workout_plan(
 
     Движение, закрытое жалобой, — 422 с причиной. Остальные гейты человека не
     останавливают: 48 часов и потолок недели едут в `gates` как совет. Подходы,
-    уже отмеченные у того же движения, правку переживают.
+    уже отмеченные у того же движения, правку переживают. Паттерн движения,
+    которое есть в каталоге, берётся из каталога, а не из запроса.
+
+    Сделанную тренировку запись не заменяет — **409**: сначала `accepted`.
     """
     await _require_rule(db, on)
     held = await workout_crud.hold_plan(db, on)
+    _refuse_if_done(held)
     snapshot = await training_crud.read_snapshot(db, on)
     _refuse_if_closed(
         ((one.name, one.pattern) for one in body.exercises), snapshot.open_complaints
+    )
+    content = body.model_copy(
+        update={
+            "exercises": [
+                one.model_copy(update={"pattern": pattern_of(one.name, one.pattern)})
+                for one in body.exercises
+            ]
+        }
     )
     return _plan(
         await workout_crud.save_plan(
             db,
             on,
             held,
-            body,
+            content,
             suggest(snapshot),
             status=WORKOUT_ACCEPTED,
             source=body.source,

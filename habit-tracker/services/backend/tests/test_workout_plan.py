@@ -1,6 +1,7 @@
 # [review:need-review] PHASE-03/325
 # summary: the workout of a day — the model sees numbers and allowed names but never a complaint, an answer with fewer than two allowed movements is a 502 that stores nothing, a person's plan is refused only for a movement a complaint closed, `done` writes the training of the day once however often it is sent, and neither the SQL count nor parallel writes grow or lose rows
 # summary: PHASE-03/325, round 2 — what a person wrote into the day survives `done` and its undoing, a skip taken back leaves no empty row, `accepted` is checked against complaints as a write is, and a log line carrying the answer of the model fails the test
+# summary: PHASE-03/325, round 3 — a status taken back while the person writes the day loses neither, a finished training is not replaced by a write, an area nobody recognised is told to the person and to nobody else, and a body that cannot be printed back is still a 422
 """
 The workout of the day (`#325`): proposed by the model, decided by the person.
 
@@ -21,7 +22,7 @@ from uuid import uuid4
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_llm_client
@@ -455,7 +456,7 @@ async def test_a_failed_proposal_leaves_no_personal_text_in_the_log(
         assert secret not in caplog.text
 
 
-def test_a_database_error_does_not_print_the_values_of_the_row() -> None:
+def test_a_database_error_does_not_print_its_parameters() -> None:
     # A failed INSERT quotes its parameters into the traceback, and the
     # parameters are the text of a plan or of a complaint.
     assert engine.sync_engine.hide_parameters is True
@@ -772,6 +773,51 @@ async def test_a_movement_under_another_name_is_refused_by_its_pattern(
     assert "колено" in response.json()["detail"]
 
 
+async def test_a_known_movement_is_stored_under_the_pattern_of_the_catalogue(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    # The pattern goes into the volume of the week and into `last_run`, and a
+    # client that calls a run cardio would keep it out of both.
+    plan = await put_plan(client, item("бег", "cardio", sets=1, reps="20 мин"))
+    assert plan["exercises"][0]["name"] == "бег"
+    assert plan["exercises"][0]["pattern"] == "run"
+    await set_progress(client, 1)
+    await set_status(client, "done")
+    assert await stored_week_sets(db_session) == {"run": 1}
+
+    await set_status(client, "accepted")
+    await client.post(COMPLAINTS_URL, json={"area": "колено"})
+    body = {"title": "т", "minutes": 30, "exercises": [item("бег", "cardio")]}
+    assert (await client.put(URL, json=body)).status_code == 422
+
+
+async def test_an_unrecognised_area_is_told_to_the_person_and_to_nobody_else(
+    client: AsyncClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    llm = FakeLLM(GOOD)
+    use_model(llm)
+    await client.post(COMPLAINTS_URL, json={"area": "тазобедренный сустав"})
+
+    with caplog.at_level(logging.DEBUG):
+        proposed = await client.post(f"{URL}/propose", json={})
+        written = await put_plan(client)
+        state = (await client.get(STATE_URL)).json()
+
+    assert proposed.status_code == 200, proposed.text
+    for gates in (
+        proposed.json()["gates"],
+        written["gates"],
+        state["suggestion"]["gates"],
+    ):
+        (gate,) = gates
+        assert gate["code"] == "complaint_unknown"
+        assert "не распознана" in gate["reason"]
+        assert "тазобедренный" not in gate["reason"]
+    assert "тазобедренный" not in llm.prompts[0]
+    assert "жалоб" not in llm.prompts[0]
+    assert "тазобедренный" not in caplog.text
+
+
 @pytest.mark.parametrize("start", ["proposed", "skipped"])
 async def test_accepting_a_plan_checks_the_complaints_as_a_write_does(
     client: AsyncClient, start: str
@@ -841,6 +887,54 @@ async def test_a_movement_out_of_bounds_is_a_422(
     }
 
     assert (await client.put(URL, json=body)).status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("PUT", "", '{"title": "\\ud800", "minutes": 30, "exercises": []}'),
+        (
+            "PUT",
+            "",
+            '{"title": "т", "minutes": 30, "exercises": [{"name": "план\\ud800ка", '
+            '"pattern": "core", "sets": 3, "reps": "8"}]}',
+        ),
+        (
+            "PUT",
+            "",
+            '{"title": "т", "minutes": 30, "exercises": [{"name": "планка", '
+            '"pattern": "core", "sets": 3, "reps": "8", "weight_kg": NaN}]}',
+        ),
+        ("POST", "/propose", '{"wish": "\\ud800"}'),
+        ("POST", "/status", '{"status": "\\ud800"}'),
+        ("PUT", "/progress", '{"done_sets": ["\\ud800"]}'),
+    ],
+    ids=["title", "name", "nan", "wish", "status", "progress"],
+)
+async def test_a_body_that_cannot_be_printed_back_is_a_422(
+    client: AsyncClient, method: str, path: str, body: str
+) -> None:
+    # The refusal echoes the value it refused, and half of a surrogate pair or a
+    # NaN cannot be written into a JSON answer: the echo is dropped, not the 422.
+    use_model(FakeLLM(GOOD))
+
+    response = await client.request(
+        method,
+        f"{URL}{path}",
+        content=body,
+        headers={"content-type": "application/json"},
+    )
+
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"][0]["loc"][0] == "body"
+
+
+async def test_a_refused_field_is_still_echoed_when_it_can_be(
+    client: AsyncClient,
+) -> None:
+    response = await client.post(f"{URL}/status", json={"status": "proposed"})
+
+    assert response.json()["detail"][0]["input"] == "proposed"
 
 
 async def test_an_edit_keeps_the_sets_already_done(client: AsyncClient) -> None:
@@ -971,18 +1065,39 @@ async def test_leaving_done_returns_the_day_as_the_person_wrote_it(
     assert day.skipped is (back == "skipped")
 
 
-async def test_an_edit_of_a_done_plan_returns_the_day_first(
+async def test_a_finished_training_is_not_replaced_by_a_write(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:
-    # What `done` wrote is counted from the old movements, so it has to be taken
-    # back before they are replaced.
+    # The MCP client writes plans too, and a model that rewrites a finished one
+    # would take a real training out of the day.
     await write_day(client, patterns=["run"], sets={"run": 1})
     await put_plan(client)
     await set_progress(client, 3, 2)
-    await set_status(client, "done")
+    finished = await set_status(client, "done")
+    body = {
+        "title": "другая",
+        "minutes": 20,
+        "source": "mcp",
+        "exercises": [item(PUSHUPS, "push"), item(AUSTRALIAN, "pull")],
+    }
 
-    await put_plan(client, item(PUSHUPS, "push"))
+    refused = await client.put(URL, json=body)
 
+    assert refused.status_code == 409
+    assert "accepted" in refused.json()["detail"]
+    assert (await client.get(URL)).json()["plan"] == finished
+    assert (await training_of_today(db_session)).sets == {
+        "run": 1,
+        "pull": 3,
+        "core": 2,
+    }
+
+    # Back to work first, and then the edit: the day is the person's again and
+    # the ticks of the movement that stayed are kept.
+    await set_status(client, "accepted")
+    edited = await client.put(URL, json=body)
+    assert edited.status_code == 200, edited.text
+    assert [one["done_sets"] for one in edited.json()["exercises"]] == [0, 3]
     day = await training_of_today(db_session)
     assert (day.patterns, day.sets, day.done_md) == (["run"], {"run": 1}, None)
 
@@ -1201,6 +1316,110 @@ async def test_the_first_writers_of_a_day_do_not_collide(
             "заметка",
             "минимум",
         )
+
+
+async def until_blocked(task: asyncio.Task[Any]) -> None:
+    """
+    Return once a writer of this database stands in line for a lock.
+
+    Asked in a new session every time: `pg_stat_activity` is a snapshot of the
+    transaction that reads it.
+    """
+    while not task.done():
+        async with TestSessionLocal() as watch:
+            waiting = await watch.scalar(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = "
+                    "'Lock' AND datname = current_database()"
+                )
+            )
+        if waiting:
+            return
+        await asyncio.sleep(0.01)
+
+
+@pytest.mark.parametrize("status", ["skipped", "done"])
+async def test_a_day_written_while_the_status_is_taken_back_is_not_lost(
+    client: AsyncClient, db_session: AsyncSession, status: str
+) -> None:
+    # The undo deletes the row the plan created; the person's write that read it
+    # a moment earlier would update a row that is no longer there.
+    await put_plan(client)
+    await set_status(client, status)
+    await db_session.commit()
+    async with session_per_request(), TestSessionLocal() as undo:
+        plan = await workout_crud.hold_plan(undo, TODAY)
+        assert plan is not None
+        await workout_crud.set_status(undo, plan, "accepted")
+
+        person = asyncio.create_task(write_day(client, note_md="заметка"))
+        await until_blocked(person)
+        await undo.commit()
+        await person
+
+    async with TestSessionLocal() as check:
+        day = await training_of_today(check)
+        assert (day.note_md, day.skipped, day.sets) == ("заметка", False, {})
+
+
+@pytest.mark.parametrize("status", ["skipped", "done"])
+async def test_a_status_taken_back_waits_for_the_day_being_written(
+    client: AsyncClient, db_session: AsyncSession, status: str
+) -> None:
+    # The other order: the undo must decide on the row with the person's note in
+    # it, or it deletes the row together with the note.
+    await put_plan(client)
+    await set_status(client, status)
+    await db_session.commit()
+    async with session_per_request(), TestSessionLocal() as person:
+        await training_crud.upsert_training_day(person, TODAY, note_md="заметка")
+
+        undo = asyncio.create_task(set_status(client, "accepted"))
+        await until_blocked(undo)
+        await person.commit()
+        await undo
+
+    async with TestSessionLocal() as check:
+        day = await training_of_today(check)
+        assert (day.note_md, day.skipped, day.sets) == ("заметка", False, {})
+
+
+async def test_a_day_is_claimed_again_when_its_row_goes_away(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    # The insert finds the row, still committed and only held by the undo; the
+    # undo deletes it, and the lock of the claim then finds nothing.
+    await put_plan(client)
+    await set_status(client, "skipped")
+    await db_session.commit()
+    async with TestSessionLocal() as undo, TestSessionLocal() as other:
+        plan = await workout_crud.hold_plan(undo, TODAY)
+        assert plan is not None
+        assert await training_crud.hold_training_day(undo, TODAY) is not None
+
+        claim = asyncio.create_task(training_crud.claim_training_day(other, TODAY))
+        await until_blocked(claim)
+        await workout_crud.set_status(undo, plan, "accepted")
+        await undo.commit()
+        day, created = await claim
+
+        assert created is True
+        assert day.skipped is False
+
+
+async def test_a_held_day_is_the_committed_one_and_not_the_copy_read_before(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    await write_day(client, note_md="старая")
+    await db_session.commit()
+    async with session_per_request(), TestSessionLocal() as slow:
+        before = await training_crud.get_training_day(slow, TODAY)
+        assert before is not None and before.note_md == "старая"
+        await write_day(client, note_md="новая")
+
+        held = await training_crud.hold_training_day(slow, TODAY)
+
+        assert held is not None and held.note_md == "новая"
 
 
 async def test_the_endpoints_are_inside_the_perimeter(client: AsyncClient) -> None:
