@@ -1,4 +1,6 @@
 # [review:need-review] PHASE-01/52-text-to-category-plan, PHASE-03/116, PHASE-03/120
+# [review:need-review] PHASE-03/334
+# summary: PHASE-03/334 — a one-shot call the CLI refused for its credentials raises LLMAccessError instead of a bare exit code
 # summary: IsolatedCli — the one place claude -p is assembled (isolation flags, CLAUDE_CONFIG_DIR, fixed cwd); CliInsightsClient.generate now runs through it, so insights, onboarding and the day summary stop inheriting the host's personal configuration; terminate_process is the one kill+wait every exit path of a CLI turn goes through
 """
 Одноходовой бэкенд на бинарнике `claude` и общая сборка его запуска.
@@ -23,7 +25,12 @@ import os
 from collections.abc import Sequence
 
 from app.core.config import settings
-from app.llm.client import LLM_TIMEOUT_SECONDS, LLMClient, LLMError
+from app.llm.client import (
+    LLM_TIMEOUT_SECONDS,
+    LLMAccessError,
+    LLMClient,
+    LLMError,
+)
 from app.llm.prompts import ONESHOT_SYSTEM_PROMPT
 
 CLI_BINARY = "claude"
@@ -60,6 +67,26 @@ CLAUDE_CONFIG_DIR_ENV = "CLAUDE_CONFIG_DIR"
 
 # Формат ответа одноходового вызова: голый текст, без обёртки.
 TEXT_OUTPUT_ARGS: tuple[str, ...] = ("--output-format", "text")
+
+
+# Слова, которыми CLI в текстовом формате сообщает, что его не пустили: отозванный
+# токен, неверный ключ, организация без права на вход по подписке. Кода у этого
+# формата нет, строку печатает сам CLI вместо ответа модели.
+ACCESS_REFUSED_MARKS: tuple[bytes, ...] = (
+    b"disabled claude subscription access",
+    b"does not have access to claude",
+    b"failed to authenticate",
+    b"invalid api key",
+    b"not logged in",
+    b"oauth token",
+    b"please run /login",
+)
+
+
+def is_access_refused(output: bytes) -> bool:
+    """Отказ в доступе в выводе упавшего процесса; сам вывод наружу не уходит."""
+    text = output.lower()
+    return any(mark in text for mark in ACCESS_REFUSED_MARKS)
 
 
 # Сколько ждать умирающий процесс, прежде чем бросить его. Убийство не
@@ -246,7 +273,7 @@ class CliInsightsClient(LLMClient):
             raise LLMError(f"claude CLI failed to start: {type(exc).__name__}") from exc
 
         try:
-            stdout, _stderr = await asyncio.wait_for(
+            stdout, stderr = await asyncio.wait_for(
                 process.communicate(prompt.encode()), timeout=self._timeout
             )
         except asyncio.TimeoutError as exc:
@@ -255,6 +282,8 @@ class CliInsightsClient(LLMClient):
             raise LLMError("claude CLI timed out") from exc
 
         if process.returncode != 0:
+            if is_access_refused(stdout) or is_access_refused(stderr):
+                raise LLMAccessError()
             # Only the exit code is propagated: stderr/stdout may echo
             # prompt or report content and must never reach logs.
             raise LLMError(f"claude CLI exited with code {process.returncode}")

@@ -1,3 +1,5 @@
+# [review:need-review] PHASE-03/334
+# summary: PHASE-03/334 — refused credentials answer 503 through llm_failure, any other failure of the model stays 502
 # [review:need-review] PHASE-03/223, PHASE-03/251
 # summary: GET /health-advice/summary (sleep, sport, supplements over 7-14 closed days, read-only) and POST /health-advice (the advice from the same summary through the orchestration layer; not stored; 422 too little data, 503 no backend, 502 model failure or an answer the dose guard dropped; no name or value in a log)
 import logging
@@ -6,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_llm_client
+from app.api.llm_failure import llm_failure
 from app.core.daytime import today_local
 from app.core.database import get_db
 from app.crud import supplement_advice as advice_crud
@@ -86,9 +89,8 @@ async def write_advice(
             status_code=status.HTTP_502_BAD_GATEWAY, detail=DOSE_GUARD_DETAIL
         ) from error
     except LLMError as error:
-        logger.warning("health advice LLM backend failed")
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY, detail="Модель не ответила."
+        raise llm_failure(
+            error, logger=logger, what="health advice", detail="Модель не ответила."
         ) from error
     return HealthAdviceResponse(
         text=text,

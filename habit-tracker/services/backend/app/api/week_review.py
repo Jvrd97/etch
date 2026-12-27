@@ -1,3 +1,5 @@
+# [review:need-review] PHASE-03/334
+# summary: PHASE-03/334 — refused credentials answer 503 through llm_failure, any other failure of the model stays 502
 # [review:need-review] PHASE-03/221, PHASE-03/244
 # summary: GET /week-review[/{iso}] answers a whole week in one response (read-only, current week named by the day boundary) and POST /week-review/{iso}/narrative writes the AI text through the orchestration layer
 import logging
@@ -6,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_llm_client
+from app.api.llm_failure import llm_failure
 from app.core.database import get_db
 from app.core.daytime import today_local
 from app.api.supplement_advice import DOSE_GUARD_DETAIL
@@ -94,8 +97,7 @@ async def write_week_narrative(
             status_code=status.HTTP_502_BAD_GATEWAY, detail=DOSE_GUARD_DETAIL
         ) from error
     except LLMError as error:
-        logger.warning("week narrative LLM backend failed")
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY, detail="Модель не ответила."
+        raise llm_failure(
+            error, logger=logger, what="week narrative", detail="Модель не ответила."
         ) from error
     return WeekNarrativeResponse(iso_code=iso, text=text, model=llm.model)

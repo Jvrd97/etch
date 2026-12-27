@@ -1,4 +1,6 @@
 # [review:need-review] PHASE-03/111, PHASE-03/112, PHASE-03/113, PHASE-03/114, PHASE-03/115, PHASE-03/116, PHASE-03/117, PHASE-03/187, PHASE-03/197
+# [review:need-review] PHASE-03/334
+# summary: PHASE-03/334 — refused credentials close the turn under their own code and answer 503
 # summary: the chat router — conversations created, listed and read back with their messages, the plans proposed in them and whether the next turn continues a CLI session, one turn answered as text/event-stream whose answer is written by a session opened after generation, never by the one that read the context, and the apply that goes through the existing transactional `apply_daily_summary` rather than writing anything of its own
 # summary: PHASE-03/117 adds DELETE /conversations/{id} (204, cascade plus the CLI session file) and hangs the usage rollup on both the feed and the detail
 # summary: PHASE-03/113 builds the day card in the same session that records the question, sends it in the system prompt, and shows it back through GET /conversations/{id}/context
@@ -138,7 +140,7 @@ from app.llm.chat.prompt import (
     compose_system_prompt,
 )
 from app.llm.chat.session import ResumeHint
-from app.llm.client import LLMError
+from app.llm.client import LLMAccessError, LLMError
 from app.schemas.daily_summary import DailySummaryApplyRequest
 from app.models.chat import (
     CONVERSATION_KINDS,
@@ -218,10 +220,16 @@ SSE_HEADERS = {
 # читает на экране, в базе лежит код.
 ERROR_CODE_BACKEND = "backend_failed"
 
+# Провайдер не принял ключ доступа: повтор вопроса не поможет, поможет новый токен.
+ERROR_CODE_ACCESS = "llm_access_refused"
+
 # Коды, которым соответствует не 502, а свой ответ. Занятый потолок — это не
 # сбой бэкенда, а «попробуйте через минуту», и путать их кодом ответа значит
 # заставлять фронт разбираться в причине по тексту.
-ERROR_CODE_STATUS = {ERROR_SLOTS_BUSY: status.HTTP_429_TOO_MANY_REQUESTS}
+ERROR_CODE_STATUS = {
+    ERROR_SLOTS_BUSY: status.HTTP_429_TOO_MANY_REQUESTS,
+    ERROR_CODE_ACCESS: status.HTTP_503_SERVICE_UNAVAILABLE,
+}
 
 # Коды вотчдога переживают дорогу до базы как есть: «замолчал на старте» и «не
 # уложился в срок» — разные поломки. Всё остальное схлопывается в один общий
@@ -231,6 +239,8 @@ WATCHDOG_CODES = frozenset({ERROR_FIRST_DELTA_TIMEOUT, ERROR_TURN_TIMEOUT})
 
 def _machine_code(exc: LLMError) -> str:
     """Машинный код отказа хода — из белого списка либо общий."""
+    if isinstance(exc, LLMAccessError):
+        return ERROR_CODE_ACCESS
     text = str(exc)
     return text if text in WATCHDOG_CODES else ERROR_CODE_BACKEND
 

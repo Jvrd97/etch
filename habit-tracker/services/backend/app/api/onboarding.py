@@ -1,3 +1,5 @@
+# [review:need-review] PHASE-03/334
+# summary: PHASE-03/334 — refused credentials answer 503 through llm_failure, any other failure of the model stays 502
 # [review:need-review] PHASE-01/73-daily-summary-metrics-vertical
 # summary: get_llm_client moved to app.api.deps and is re-exported here (both LLM endpoints share one provider)
 import logging
@@ -6,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_llm_client
+from app.api.llm_failure import llm_failure
 from app.core.database import get_db
 from app.crud import category as category_crud
 from app.llm.client import LLMClient, LLMError
@@ -52,13 +55,10 @@ async def draft_plan(
     try:
         return await generate_onboarding_plan(llm, categories, payload.transcript)
     except LLMError as exc:
-        # Backend itself failed (timeout, API/CLI error) — same 502 the insights
-        # endpoint returns, rather than leaking a 500. The message is the
-        # exception class only, never request content.
-        logger.warning("onboarding LLM backend failed")
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="LLM request failed",
+        # Backend itself failed (timeout, API/CLI error) — the same answer the
+        # insights endpoint gives, rather than leaking a 500.
+        raise llm_failure(
+            exc, logger=logger, what="onboarding", detail="LLM request failed"
         ) from exc
     except OnboardingPlanError as exc:
         # Neither the transcript nor the validation-error text is logged:

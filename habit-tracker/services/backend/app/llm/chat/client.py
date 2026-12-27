@@ -1,4 +1,6 @@
 # [review:need-review] PHASE-03/111, PHASE-03/112, PHASE-03/120
+# [review:need-review] PHASE-03/334
+# summary: PHASE-03/334 — a turn whose stream reports a 401/403 of the provider ends in LLMAccessError, before its failed result is taken for usage
 # summary: ChatLLMClient.stream_turn — the second transport method beside LLMClient.generate; the CLI implementation runs `claude -p` through the shared IsolatedCli of app/llm/cli.py (isolation flags, CLAUDE_CONFIG_DIR, fixed empty cwd), choosing per turn between `--resume` of a live session and a full replay of the stored dialogue, the API one streams messages.stream, and both hand back the same ChatChunk stream
 # summary: STREAM_ARGS gains --verbose, without which CLI 2.1.251 refuses stream-json under --print at all, and parse_stream_line now carries the turn's steps out — thinking (fact and estimated volume, never words: the subscription blanks them), block starts and ends, tool names, stop_reason — as chunk kinds beside CHUNK_DELTA
 """
@@ -77,11 +79,14 @@ from app.llm.chat.session import (
 )
 from app.llm.cli import CLI_BINARY, CLI_MODEL_LABEL, IsolatedCli
 from app.llm.client import (
+    ACCESS_REFUSED_STATUSES,
     INSIGHTS_MODEL,
     MAX_REPORT_TOKENS,
     AnthropicAPIError,
     AnthropicInsightsClient,
+    LLMAccessError,
     LLMError,
+    error_from_api,
 )
 from app.models.chat import MESSAGE_ROLE_ASSISTANT, MESSAGE_ROLE_USER
 
@@ -339,6 +344,25 @@ def parse_stream_line(line: bytes) -> ChatChunk | None:
     if kind == "result":
         return _parse_result(event)
     return None
+
+
+def is_access_refusal(line: bytes) -> bool:
+    """
+    Итог хода, который провайдер не пустил: CLI пишет в `result` код ответа API.
+
+    Код, а не слова: текст отказа меняется от версии CLI к версии.
+    """
+    if b'"api_error_status"' not in line:
+        return False
+    try:
+        event: Any = json.loads(line)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return False
+    return (
+        isinstance(event, dict)
+        and event.get("type") == "result"
+        and event.get("api_error_status") in ACCESS_REFUSED_STATUSES
+    )
 
 
 def _parse_stream_event(inner: Any) -> ChatChunk | None:
@@ -616,6 +640,8 @@ class CliChatClient(ChatLLMClient):
                     raise LLMError(ERROR_CLI_TIMEOUT) from exc
                 if not line:
                     break
+                if is_access_refusal(line):
+                    raise LLMAccessError()
                 chunk = parse_stream_line(line)
                 if chunk is not None:
                     yield _with_session(chunk, strategy)
@@ -677,7 +703,7 @@ class AnthropicChatClient(ChatLLMClient):
                         yield ChatChunk.delta(piece)
                 final = await stream.get_final_message()
         except AnthropicAPIError as exc:
-            raise LLMError(f"{ERROR_API}: {type(exc).__name__}") from exc
+            raise error_from_api(exc, ERROR_API) from exc
 
         cache_creation = final.usage.cache_creation_input_tokens or 0
         yield ChatChunk.usage(

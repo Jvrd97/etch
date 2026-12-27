@@ -1,4 +1,6 @@
 # [review:need-review] PHASE-01/52-text-to-category-plan, PHASE-03/111
+# [review:need-review] PHASE-03/334
+# summary: PHASE-03/334 — LLMAccessError: the provider refused the credentials, so a retry cannot help
 # summary: neutral LLMClient.generate(prompt) — no baked system prompt; InsightsClient kept as alias, both backends preserved; the SDK handle and its error class are exposed so app/llm/chat can stream without a second `import anthropic`
 from __future__ import annotations
 
@@ -21,8 +23,36 @@ LLM_TIMEOUT_SECONDS = 120.0
 MAX_REPORT_TOKENS = 8192
 
 
+# HTTP statuses a provider answers a refused token, key or account with.
+ACCESS_REFUSED_STATUSES = frozenset({401, 403})
+
+
 class LLMError(Exception):
-    """LLM call failed: upstream API error, timeout, or empty response."""
+    """
+    LLM call failed: upstream API error, timeout, or empty response.
+
+    The message is a machine reason written by this package. It goes to the
+    log, so it never holds a piece of the prompt or of the answer.
+    """
+
+
+class LLMAccessError(LLMError):
+    """
+    The provider refused the credentials: the token is revoked or expired, the
+    key is wrong, or the account may not use it. A retry gets the same refusal
+    until the owner puts in new credentials.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("access refused by the provider")
+
+
+def error_from_api(exc: anthropic.APIError, label: str) -> LLMError:
+    """The class name of the SDK error is all that is kept of it."""
+    status = getattr(exc, "status_code", None)
+    if status in ACCESS_REFUSED_STATUSES:
+        return LLMAccessError()
+    return LLMError(f"{label}: {type(exc).__name__}")
 
 
 class LLMClient:
@@ -78,7 +108,7 @@ class AnthropicInsightsClient(LLMClient):
         except anthropic.APIError as exc:
             # Only the exception class name is propagated: no prompt/response
             # content and no API key ever reach logs or error messages.
-            raise LLMError(f"anthropic API error: {type(exc).__name__}") from exc
+            raise error_from_api(exc, "anthropic API error") from exc
 
         text = "".join(block.text for block in response.content if block.type == "text")
         if not text:

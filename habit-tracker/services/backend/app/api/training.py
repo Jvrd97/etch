@@ -1,3 +1,5 @@
+# [review:need-review] PHASE-03/334
+# summary: PHASE-03/334 — refused credentials answer 503 through llm_failure, any other failure of the model stays 502
 # [review:need-review] PHASE-03/92, PHASE-03/325
 # summary: GET/PUT /training/state (the snapshot recomputed on every read, plus the gated suggestion), GET/POST/PATCH /body-complaints (a symptom opens a gate, closing it reopens the movements) and GET/POST /personal-records
 # summary: PHASE-03/325 — /training/plan/{date}: the read with the movements allowed that day, the proposal by the model (409 taken, 503 no backend, 502 unusable answer), the write of a person's plan and the acceptance of a proposed one (422 on a movement a complaint closed), its status and its progress; no wish, complaint or answer reaches a log line
@@ -33,6 +35,7 @@ from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_llm_client
+from app.api.llm_failure import llm_failure
 from app.core.database import get_db
 from app.core.daytime import today_local
 from app.crud import day as day_crud
@@ -472,9 +475,8 @@ async def propose_workout_plan(
             detail="Ответ модели не подошёл. Попробуй ещё раз.",
         ) from error
     except LLMError as error:
-        logger.warning("workout plan LLM backend failed")
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY, detail="Модель не ответила."
+        raise llm_failure(
+            error, logger=logger, what="workout plan", detail="Модель не ответила."
         ) from error
 
     return _plan(

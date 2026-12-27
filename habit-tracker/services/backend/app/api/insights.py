@@ -1,8 +1,13 @@
+# [review:need-review] PHASE-03/334
+# summary: PHASE-03/334 — refused credentials answer 503 through llm_failure, any other failure of the model stays 502
 # [review:need-review] PHASE-01/52-text-to-category-plan
 # summary: insight framing (system prompt) moved here after LLM client went neutral
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.llm_failure import llm_failure
 from app.core.database import get_db
 from app.crud import insight as insight_crud
 from app.llm.client import InsightsClient, LLMError, resolve_insights_client
@@ -11,6 +16,8 @@ from app.llm.prompts import INSIGHTS_SYSTEM_PROMPT
 from app.models import AIReport
 from app.schemas import InsightListItem, InsightRequest, InsightResponse
 from app.schemas.insight import PREVIEW_MAX_CHARS
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/insights", tags=["insights"])
 
@@ -85,9 +92,8 @@ async def create_insight(
     try:
         content = await llm.generate(prompt)
     except LLMError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="LLM request failed",
+        raise llm_failure(
+            exc, logger=logger, what="insights", detail="LLM request failed"
         ) from exc
 
     return await insight_crud.create_ai_report(

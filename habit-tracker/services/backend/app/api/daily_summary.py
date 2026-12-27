@@ -1,3 +1,5 @@
+# [review:need-review] PHASE-03/334
+# summary: PHASE-03/334 — refused credentials answer 503 through llm_failure, any other failure of the model stays 502
 # [review:need-review] PHASE-01/75-daily-summary-checklist
 # summary: POST /daily-summary/draft (text -> validated metric plan + checklist ticks + journal op with its append/create mode) and /apply (one transaction, Idempotency-Key aware via applied_daily_summaries; 422 on a tick that is not a checklist box, 409 on a key reused with a new metric, a new journal or another date)
 import logging
@@ -8,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_llm_client
+from app.api.llm_failure import llm_failure
 from app.core.database import get_db
 from app.crud import category as category_crud
 from app.crud import daily_summary as daily_summary_crud
@@ -92,10 +95,8 @@ async def draft_plan(
             llm, categories, payload.transcript, payload.entry_date
         )
     except LLMError as exc:
-        logger.warning("daily summary LLM backend failed")
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="LLM request failed",
+        raise llm_failure(
+            exc, logger=logger, what="daily summary", detail="LLM request failed"
         ) from exc
     except DailySummaryPlanError as exc:
         # Neither the day's text nor the validation-error text is logged: the
