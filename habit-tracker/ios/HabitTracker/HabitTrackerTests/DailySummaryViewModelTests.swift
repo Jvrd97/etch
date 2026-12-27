@@ -887,6 +887,7 @@ final class DailySummaryViewModelTests: XCTestCase {
         XCTAssertNil(shown.plan)
         XCTAssertFalse(shown.applyIsUnconfirmed)
         XCTAssertFalse(shown.closeNeedsConfirmation)
+        XCTAssertEqual(shown.draftState, .failure(DailySummaryViewModel.serverChangedAfterWriteText))
         XCTAssertTrue(shown.canGenerate)
         XCTAssertTrue(shown.categories.isEmpty)
 
@@ -941,6 +942,7 @@ final class DailySummaryViewModelTests: XCTestCase {
         await writing.value
 
         XCTAssertEqual(h.viewModel.applyState, .idle)
+        XCTAssertEqual(h.viewModel.draftState, .failure(DailySummaryViewModel.serverChangedAfterWriteText))
         XCTAssertEqual(h.viewModel.transcript, "день")
         XCTAssertEqual(h.applied.count, 0)
     }

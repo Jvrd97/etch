@@ -100,7 +100,7 @@ struct DailySummaryContent: View {
                     .font(DS.Typography.card)
                     .foregroundStyle(DS.Palette.textPrimary)
                     .accessibilityIdentifier("dailySummary.leftover")
-                Text("Он не пропадёт: откроется снова, когда запишете сегодняшний.")
+                Text("Он откроется снова, когда запишете сегодняшний. Хранится, пока приложение не закрыто.")
                     .font(DS.Typography.caption)
                     .foregroundStyle(DS.Palette.textSecondary)
                 Button("Начать за сегодня") { retainer.setAside(viewModel) }

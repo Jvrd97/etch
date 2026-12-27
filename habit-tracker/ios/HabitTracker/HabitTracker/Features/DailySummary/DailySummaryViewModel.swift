@@ -172,6 +172,8 @@ final class DailySummaryViewModel: ObservableObject {
     // MARK: - Another server in Settings
 
     static let serverChangedText = "В Настройках другой сервер. Текст на месте, разберите день заново."
+    static let serverChangedAfterWriteText =
+        "В Настройках другой сервер. Прошлая запись могла пройти: проверьте записи за день, прежде чем разбирать заново."
 
     /// A plan holds the numbers of categories of the server that made it. When Settings name another one it
     /// goes, with the key of its write; the words and their day are the person's and stay.
@@ -183,11 +185,17 @@ final class DailySummaryViewModel: ObservableObject {
         // A day already written stays written, there is nothing to send.
         guard !applyState.isWritten else { return }
         let hadPlan = plan != nil || draftState == .loading
+        // The same server under a second address may already hold this day.
+        let mayBeWritten = applyIsUnconfirmed || applyState == .applying
         cancelDraft()
         dropPlan()
         applyIsUnconfirmed = false
         applyKey = UUID().uuidString
-        if hadPlan { draftState = .failure(Self.serverChangedText) }
+        if mayBeWritten {
+            draftState = .failure(Self.serverChangedAfterWriteText)
+        } else if hadPlan {
+            draftState = .failure(Self.serverChangedText)
+        }
     }
 
     /// Whether an answer of `asked` may still be used here.
