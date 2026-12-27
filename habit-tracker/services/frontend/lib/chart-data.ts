@@ -1,4 +1,4 @@
-// [review:need-review] PHASE-01/23-checklist-bar-streaks, PHASE-01/73-category-field-reorder, #176
+// [review:need-review] PHASE-01/23-checklist-bar-streaks, PHASE-01/73-category-field-reorder, #176, PHASE-03/332
 // summary: category chart helpers use stored field units for series and axes
 
 import type { Field, TableDay } from './api';
@@ -51,18 +51,19 @@ export interface ChartPoint {
   [seriesKey: string]: string | number | null;
 }
 
-type ChartableFieldType = 'number' | 'time';
+type ChartableFieldType = 'number' | 'time' | 'duration';
 
 /** Fields that can be plotted as lines, in field order. */
 export function chartableFields(fields: Field[]): Field[] {
   return orderedFields(fields).filter(
-    (f) => f.field_type === 'number' || f.field_type === 'time'
+    (f) =>
+      f.field_type === 'number' || f.field_type === 'time' || f.field_type === 'duration'
   );
 }
 
-/** Unit label: time fields are minutes; number fields use their stored unit. */
+/** Unit label: time and duration fields are minutes; number fields use their stored unit. */
 function fieldUnit(field: Field): string {
-  if (field.field_type === 'time') return TIME_UNIT;
+  if (field.field_type === 'time' || field.field_type === 'duration') return TIME_UNIT;
   return field.unit ?? '';
 }
 
@@ -87,15 +88,16 @@ export function buildSeries(fields: Field[]): ChartSeries[] {
   });
 }
 
-/** Parse an aggregated cell value into a plottable number (time -> minutes). */
+/** Parse an aggregated cell value into a plottable number (time and seconds -> minutes). */
 export function parseCellValue(
   fieldType: ChartableFieldType,
   raw: string | null
 ): number | null {
   if (raw === null) return null;
-  if (fieldType === 'number') {
+  if (fieldType === 'number' || fieldType === 'duration') {
     const value = Number(raw);
-    return Number.isFinite(value) && raw.trim() !== '' ? value : null;
+    if (!Number.isFinite(value) || raw.trim() === '') return null;
+    return fieldType === 'duration' ? value / SECONDS_PER_MINUTE : value;
   }
   const match = raw.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
   if (!match) return null;
@@ -119,7 +121,7 @@ export function buildChartData(
         (c) => c.category_id === categoryId && c.field_id === field.id
       );
       point[`f${field.id}`] = parseCellValue(
-        // safe: chartableFields keeps only number/time fields
+        // safe: chartableFields keeps only these field types
         field.field_type as ChartableFieldType,
         cell?.aggregated_value ?? null
       );

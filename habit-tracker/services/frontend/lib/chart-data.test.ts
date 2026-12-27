@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/332
+// summary: PHASE-03/332 — the seconds of a duration are charted as minutes
 // [review:need-review] PHASE-01/20-category-page-chart, #176
 // summary: unit tests for chart-data helpers, including units stored on fields
 
@@ -79,6 +81,12 @@ describe('parseCellValue', () => {
     expect(parseCellValue('number', '12.5')).toBe(12.5);
     expect(parseCellValue('number', 'abc')).toBeNull();
     expect(parseCellValue('number', null)).toBeNull();
+  });
+
+  it('turns the seconds of a duration into minutes', () => {
+    expect(parseCellValue('duration', '90')).toBe(1.5);
+    expect(parseCellValue('duration', '1m')).toBeNull();
+    expect(parseCellValue('duration', '')).toBeNull();
   });
 
   it('parses HH:MM[:SS] time values into minutes', () => {

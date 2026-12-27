@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/334
+// summary: PHASE-03/334 — a refused token fails the turn and keeps the feed; a chat switched off fails the screen
 // [review:need-review] PHASE-03/118, PHASE-03/116, PHASE-03/189, PHASE-03/203, PHASE-03/197
 // summary: PHASE-03/197 covers the chat kept deliberately empty — no link and auto-start forbidden means no feed read, no conversation started, a screen that leaves a deleted conversation without opening another, and the feed and draft of a deleted address-less conversation gone
 // summary: PHASE-03/203 switches the conversation mid-turn and checks that neither the turn nor its re-read feed leaks into the next one
@@ -497,6 +499,34 @@ describe('useChat: a refused turn', () => {
     await waitFor(() => expect(view.result.current.turn.phase).toBe('failed'));
     const turn = view.result.current.turn;
     expect(turn.phase === 'failed' ? turn.code : null).toBe('chat_slots_busy');
+  });
+
+  it('keeps the feed when the model refuses the token of the server', async () => {
+    // Отказ приходит до первого слова, поэтому кодом ответа, а не событием.
+    streamMessage = mock(() =>
+      Promise.reject(new FakeAPIError(503, 'llm_access_refused'))
+    );
+    const view = await mountChat(fakeStorage());
+    act(() => view.result.current.setDraft(HALF_WRITTEN));
+
+    act(() => view.result.current.send());
+
+    await waitFor(() => expect(view.result.current.turn.phase).toBe('failed'));
+    const turn = view.result.current.turn;
+    expect(turn.phase === 'failed' ? turn.code : null).toBe('llm_access_refused');
+    expect(view.result.current.screen.status).toBe('ready');
+  });
+
+  it('shows the screen error when the chat itself is switched off', async () => {
+    streamMessage = mock(() =>
+      Promise.reject(new FakeAPIError(503, 'Chat is not configured'))
+    );
+    const view = await mountChat(fakeStorage());
+    act(() => view.result.current.setDraft(HALF_WRITTEN));
+
+    act(() => view.result.current.send());
+
+    await waitFor(() => expect(view.result.current.screen.status).toBe('failed'));
   });
 
   it('shows the screen error for a failure that is not about the turn', async () => {

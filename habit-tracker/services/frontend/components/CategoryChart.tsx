@@ -1,4 +1,6 @@
 'use client';
+// [review:need-review] PHASE-03/332
+// summary: PHASE-03/332 — a duration in minutes is shown with one decimal
 // [review:need-review] PHASE-01/23-checklist-bar-streaks, #78, PHASE-03/252
 // summary: #252 — the current streak of a checklist category is counted to the server's day, not the browser's clock
 // summary: category chart - line chart for form categories; for display_mode=checklist a done-count bar chart plus per-field current-streak badges; both show each number field's daily average for the selected period and open on the period a dashboard trend link carries
@@ -364,7 +366,9 @@ function FormCategoryChart({ category, days, initialPeriod }: ChartBodyProps) {
                 const s = typeof name === 'string' ? seriesByKey.get(name) : undefined;
                 const label = s?.name ?? name;
                 const unit = s?.unit ?? '';
-                return [`${value} ${unit}`.trim(), label];
+                // 65 seconds are 1.0833… minutes: one decimal is all a reader needs.
+                const shown = typeof value === 'number' ? Math.round(value * 10) / 10 : value;
+                return [`${shown} ${unit}`.trim(), label];
               }}
               labelStyle={{ color: '#8a8a8a' }}
             />

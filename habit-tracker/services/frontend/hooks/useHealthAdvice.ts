@@ -1,4 +1,6 @@
 'use client';
+// [review:need-review] PHASE-03/334
+// summary: PHASE-03/334 — refused credentials of the model are said as «AI отключён», not as «try again»
 // [review:need-review] PHASE-03/244
 // summary: the advice for sleep, sport and supplements, written only when asked — four discriminated states (idle, loading, not enough data, error) plus the answer, 422 kept apart from a failure, and an answer of an older ask never written over a newer one
 
@@ -27,7 +29,7 @@ export type HealthAdviceState =
 
 export const ADVICE_ERROR_FALLBACK = 'Не удалось написать совет.';
 export const DOSE_NET_TEXT = 'Совет отклонён защитой: в нём была доза. Попробуйте ещё раз.';
-const MODEL_OFF_TEXT = 'Совет от ИИ выключен: не настроен бэкенд модели.';
+const MODEL_OFF_TEXT = 'Совет от ИИ выключен: у сервера нет доступа к модели.';
 const MODEL_FAILED_TEXT = 'Модель не ответила. Повторите позже.';
 const NOT_ENOUGH_DATA_STATUS = 422;
 const BAD_GATEWAY = 502;

@@ -1,3 +1,5 @@
+// [review:need-review] PHASE-03/334
+// summary: PHASE-03/334 — refused credentials of the model are said as «AI отключён», not as «try again»
 // [review:need-review] PHASE-03/221, PHASE-03/239, PHASE-03/255
 // summary: vocabulary of the week review screen — the note on role shares of a running week (off once today is counted), minutes and deltas as words, the note under an unfinished week, health values by unit, the empty test mirrored from the server, narrative errors by HTTP status, and the links between weeks
 
@@ -155,7 +157,7 @@ export function isEmptyWeek(review: WeekReview): boolean {
 export const NARRATIVE_ERRORS: Record<number, string> = {
   422: 'В этой неделе нет данных для итога.',
   502: 'Модель не ответила. Повторите позже.',
-  503: 'Итог от ИИ выключен: не настроен бэкенд модели.',
+  503: 'Итог от ИИ выключен: у сервера нет доступа к модели.',
 };
 
 export const NARRATIVE_ERROR_FALLBACK = 'Не удалось написать итог недели.';

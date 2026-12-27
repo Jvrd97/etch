@@ -1,4 +1,6 @@
 'use client';
+// [review:need-review] PHASE-03/334
+// summary: PHASE-03/334 — refused credentials of the model are said as «AI отключён», not as «try again»
 // [review:need-review] PHASE-03/118, PHASE-03/116, PHASE-03/114, PHASE-03/120, PHASE-03/203, PHASE-03/197
 // summary: PHASE-03/197 lets a screen stay deliberately empty (`startWhenMissing: false`, screen `empty`) so deleting the open conversation does not quietly open or create another one, and drops the feed and the draft of the deleted conversation when it was shown without an address
 // summary: PHASE-03/203 lets the screen switch conversations mid-turn — the turn is dropped on the switch, and a turn that outlives its conversation no longer writes its events or its re-read feed into the next one
@@ -87,6 +89,7 @@ export const TURN_ERROR_TEXT: Record<string, string> = {
   backend_failed: 'Бэкенд не смог ответить. Ход записан как неудавшийся.',
   first_delta_timeout: 'Бэкенд не сказал ни слова и был остановлен.',
   turn_timeout: 'Ход не уложился в отведённое время и был остановлен.',
+  llm_access_refused: 'AI на сервере отключён: нужен новый токен Claude. Повтор не поможет.',
   chat_slots_busy: 'Сейчас идут другие разговоры. Попробуйте через минуту.',
   [TURN_IN_FLIGHT]:
     'В этом разговоре ещё идёт ход. Дождитесь ответа или сбросьте зависший.',
@@ -148,13 +151,17 @@ export interface UseChatResult {
  * Машинный код отказа из ответа сервера.
  *
  * У 429 и 502 в `detail` лежит сам код — сервер отдаёт машинный код и там, где
- * поток ещё не начался. У 409 своего кода нет, потому что это не поломка.
+ * поток ещё не начался. У 409 своего кода нет, потому что это не поломка. 503
+ * бывает двух видов: модель отвергла токен сервера — это код и отказ хода, а
+ * выключенный чат отвечает фразой, и тогда это отказ экрана.
  */
 function refusalCode(error: unknown): string | null {
   const status = statusOf(error);
   if (status === null) return null;
   if (status === 409) return TURN_IN_FLIGHT;
-  if (status === 429 || status === 502) return (error as Error).message;
+  const { message } = error as Error;
+  if (status === 429 || status === 502) return message;
+  if (status === 503 && message in TURN_ERROR_TEXT) return message;
   return null;
 }
 
@@ -312,7 +319,7 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
           });
         });
       } catch (error) {
-        // Отказ ручки — не поломка экрана. 409, 429 и 502 говорят о ходе, а
+        // Отказ ручки — не поломка экрана. 409, 429, 502 и 503 с кодом говорят о ходе, а
         // разговор при этом цел и читается; ронять всю ленту в «ошибка» значило
         // бы прятать за ней и уже написанное.
         if (!isOpen(id)) return;

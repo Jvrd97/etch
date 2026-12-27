@@ -1,9 +1,12 @@
 'use client';
+// [review:need-review] PHASE-03/335
+// summary: PHASE-03/335 — the answers of a select are read from both forms they are stored in
 // [review:need-review] PHASE-01/41-mobile-entries-fullscreen-sheet
 // summary: type-aware input for a single entry field value (plus the duration editor behind it), extracted from EntryCard so the mobile shell no longer imports from the desktop card
 
 import { useState } from 'react';
 import type { Field } from '@/lib/api';
+import { selectOptions } from '@/lib/field-options';
 import { formatSecondsToHM, parseDurationToSeconds, secondsToInputValue } from '@/lib/duration';
 import { entryInputClass } from '@/lib/ui-constants';
 
@@ -27,9 +30,9 @@ export function FieldValueInput({ field, value, onChange, id }: FieldValueInputP
         className={entryInputClass}
       >
         <option value="">Select...</option>
-        {field.options?.split(',').map((opt) => (
-          <option key={opt} value={opt.trim()}>
-            {opt.trim()}
+        {selectOptions(field.options).map((opt) => (
+          <option key={opt} value={opt}>
+            {opt}
           </option>
         ))}
       </select>
