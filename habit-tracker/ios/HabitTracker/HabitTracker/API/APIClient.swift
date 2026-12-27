@@ -20,6 +20,8 @@ protocol TodayAPI {
 protocol TableAPI {
     func fetchTable(dateFrom: String, dateTo: String) async throws -> TableResponseDTO
     func fetchEntries(categoryId: Int, date: String) async throws -> [EntryDTO]
+    /// The names of the fields behind a cell.
+    func fetchCategories() async throws -> [CategoryDTO]
 }
 
 /// API surface needed by the Categories screen; `APIClient` is the production implementation.

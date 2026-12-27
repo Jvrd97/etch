@@ -141,7 +141,7 @@ final class QuickMarkDaySetsViewModelTests: XCTestCase {
     }
 
     func testRowWordingSignsANumberAndNamesATick() {
-        XCTAssertEqual(event(id: 1, undoable: true).amountText, "+0.25 л")
+        XCTAssertEqual(event(id: 1, undoable: true).amountText, "+0,25 л")
         let tick = QuickMarkDayEventDTO(
             eventId: 3, quickMarkId: 1, label: "Зарядка", kind: "check", unitLabel: nil,
             entryDate: "2026-10-25", occurredAt: "2026-10-25T09:00:00+00:00", delta: nil,

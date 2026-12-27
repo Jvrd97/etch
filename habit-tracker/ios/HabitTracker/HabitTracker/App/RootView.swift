@@ -23,7 +23,6 @@ struct RootView: View {
     @StateObject private var todayModel = TodayViewModel.live()
     /// The workout of the phone's day, shared by Today and the summary; the Day tab reads its own date.
     @ObservedObject private var workoutModel = WorkoutPlanViewModel.today
-    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         TabView(selection: $navigation.selectedTab) {
@@ -39,9 +38,8 @@ struct RootView: View {
         .onChange(of: navigation.dayJump) { _, jump in
             if let jump, dayModel.select(date: jump.value) { Task { await dayModel.show(date: jump.value) } }
         }
-        .onChange(of: scenePhase) { old, new in
+        .onReturnFromBackground {
             // The tabs stay alive in the background, so nothing else tells them that a night has passed.
-            guard DayView.shouldReread(from: old, to: new) else { return }
             Task { await todayModel.appear() }
             Task { await workoutModel.follow(day: todayModel.todayString) }
         }

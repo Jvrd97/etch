@@ -11,7 +11,6 @@ import UIKit
 struct DayView: View {
     @StateObject private var viewModel: DayViewModel
     @StateObject private var workout = WorkoutPlanViewModel.live()
-    @Environment(\.scenePhase) private var scenePhase
 
     /// The model builds its client with `.live()`.
     init() {
@@ -20,12 +19,6 @@ struct DayView: View {
 
     init(viewModel: DayViewModel) {
         _viewModel = StateObject(wrappedValue: viewModel)
-    }
-
-    /// SwiftUI walks `.background` → `.inactive` → `.active`, so "back from the background" is
-    /// "became active"; a pass through the Control Center re-reads too, and that is harmless.
-    static func shouldReread(from old: ScenePhase, to new: ScenePhase) -> Bool {
-        new == .active && old != .active
     }
 
     var body: some View {
@@ -60,8 +53,7 @@ struct DayView: View {
         .dsScreenBackground()
         .onAppear { viewModel.showCached() }
         .task { await viewModel.appear() }
-        .onChange(of: scenePhase) { old, new in
-            guard Self.shouldReread(from: old, to: new) else { return }
+        .onReturnFromBackground {
             Task { await viewModel.rereadInPlace() }
             if let day = viewModel.detail?.day.date { Task { await workout.follow(day: day) } }
         }

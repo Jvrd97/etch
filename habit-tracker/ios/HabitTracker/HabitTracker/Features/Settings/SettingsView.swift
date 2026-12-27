@@ -13,7 +13,7 @@ struct SettingsView: View {
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                SecureField("API key", text: $viewModel.apiKey)
+                SecureField("Ключ API", text: $viewModel.apiKey)
             }
             .listRowBackground(DS.Palette.card)
             Section {

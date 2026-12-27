@@ -1,4 +1,5 @@
 // [review:need-review] PHASE-03/328
+// summary: round 3 — a plan nobody saw is not closed, two tabs of one day know the same sets, ticks belong to the server they were made on, a tick made during a refused send still goes out
 // summary: round 2 — slow answers (a stepped day, a read older than a write, a proposal of another day), a cut proposal, ticks sent before any other write, ticks of another list or of another day, one store of ticks for every screen, the day held by an open sheet, what is not read again
 // summary: tests of the workout of the day — wire format of the five calls, the model (load, old server, proposal and its failure, sets sent as a whole list and kept while offline, finish only after the sets arrived, a stepped day), the draft and its checks, the words of the card
 import XCTest
@@ -88,11 +89,11 @@ final class WorkoutPlanViewModelTests: XCTestCase {
     private let offline = APIClientError.transport(code: -1009)
 
     private func makeModel(
-        _ api: FakeWorkoutAPI, plan: WorkoutPlanDTO?, ticks: WorkoutTicks? = nil
+        _ api: FakeWorkoutAPI, plan: WorkoutPlanDTO?, store: WorkoutStore? = nil, server: @escaping () -> String = { "one" }
     ) async -> WorkoutPlanViewModel {
         api.day = .success(WorkoutPlanDayDTO(date: day, plan: plan, allowedExercises: []))
         if let plan { api.answer = .success(plan) }
-        let model = WorkoutPlanViewModel(apiProvider: { api }, ticks: ticks ?? WorkoutTicks())
+        let model = WorkoutPlanViewModel(apiProvider: { api }, store: store ?? WorkoutStore(), server: server)
         await model.show(date: day)
         return model
     }
@@ -100,7 +101,7 @@ final class WorkoutPlanViewModelTests: XCTestCase {
     func testAnOlderServerHidesTheFeature() async {
         let api = FakeWorkoutAPI()
         api.day = .failure(APIClientError.unexpectedStatus(404))
-        let model = WorkoutPlanViewModel(apiProvider: { api }, ticks: WorkoutTicks())
+        let model = WorkoutPlanViewModel(apiProvider: { api }, store: WorkoutStore())
         await model.show(date: day)
         XCTAssertEqual(model.state, .unsupported)
     }
@@ -390,8 +391,8 @@ final class WorkoutPlanViewModelTests: XCTestCase {
 
     func testTicksOfYesterdayAreDroppedWhenItsPlanWasReplaced() async {
         let api = FakeWorkoutAPI()
-        let ticks = WorkoutTicks()
-        let model = await makeModel(api, plan: makePlan(.accepted), ticks: ticks)
+        let store = WorkoutStore()
+        let model = await makeModel(api, plan: makePlan(.accepted), store: store)
         api.progressError = offline
         await model.tapSet(exercise: 0, number: 2)
         api.progressError = nil
@@ -402,21 +403,214 @@ final class WorkoutPlanViewModelTests: XCTestCase {
         ]
         await model.show(date: nextDay)
         XCTAssertEqual(api.progress.count, sentBefore)
-        XCTAssertTrue(ticks.waiting.isEmpty)
+        XCTAssertTrue(store.waiting.isEmpty)
     }
 
     func testTicksOutliveTheScreenThatMadeThem() async {
         let api = FakeWorkoutAPI()
-        let ticks = WorkoutTicks()
-        let first = await makeModel(api, plan: makePlan(.accepted), ticks: ticks)
+        let store = WorkoutStore()
+        let first = await makeModel(api, plan: makePlan(.accepted), store: store)
         api.progressError = offline
         await first.tapSet(exercise: 0, number: 2)
         // The lock took the screens away; the new ones start from the server.
         api.progressError = nil
-        let second = await makeModel(api, plan: makePlan(.accepted), ticks: ticks)
+        let second = await makeModel(api, plan: makePlan(.accepted), store: store)
         XCTAssertEqual(second.plan?.exercises[0].doneSets, 2)
         XCTAssertEqual(api.progress.last, [2, 0])
-        XCTAssertTrue(ticks.waiting.isEmpty)
+        XCTAssertTrue(store.waiting.isEmpty)
+    }
+
+    // MARK: A plan replaced elsewhere
+
+    /// The plan on the server is another one, and it refuses the ticks of the one on screen.
+    private func makeModelBehindTheServer(_ api: FakeWorkoutAPI) async -> WorkoutPlanViewModel {
+        let model = await makeModel(api, plan: makePlan(.accepted))
+        var replaced = makePlan(.accepted)
+        replaced.exercises[0].name = "Приседания"
+        api.day = .success(WorkoutPlanDayDTO(date: day, plan: replaced, allowedExercises: []))
+        api.progressError = APIClientError.unexpectedStatus(422)
+        return model
+    }
+
+    func testFinishDoesNotCloseAPlanThePersonHasNotSeen() async {
+        let api = FakeWorkoutAPI()
+        let model = await makeModelBehindTheServer(api)
+        await model.finish(markAll: true)
+        XCTAssertEqual(api.statuses, [], "the new plan would be done with no sets")
+        XCTAssertEqual(model.plan?.exercises[0].name, "Приседания")
+        XCTAssertEqual(model.message, WorkoutFormat.progressRefusedMessage)
+    }
+
+    func testAnEditOrASkipDoesNotLandOnAPlanThePersonHasNotSeen() async {
+        for isSkip in [true, false] {
+            let api = FakeWorkoutAPI()
+            let model = await makeModelBehindTheServer(api)
+            api.progressError = offline
+            await model.tapSet(exercise: 0, number: 2)
+            api.progressError = APIClientError.unexpectedStatus(422)
+            if isSkip {
+                await model.skip()
+            } else {
+                let isSaved = await model.save(WorkoutDraft(plan: makePlan(.accepted)))
+                XCTAssertFalse(isSaved)
+            }
+            XCTAssertEqual(api.statuses, [])
+            XCTAssertEqual(api.writes, [])
+            XCTAssertEqual(model.message, WorkoutFormat.progressRefusedMessage)
+        }
+    }
+
+    func testATickMadeDuringARefusedSendStillGoesOut() async {
+        let api = FakeWorkoutAPI()
+        let model = await makeModel(api, plan: makePlan(.accepted))
+        api.progressError = APIClientError.unexpectedStatus(422)
+        var second: Task<Void, Never>?
+        api.duringFetch = { [weak api] in
+            api?.progressError = nil
+            second = Task { await model.tapSet(exercise: 1, number: 2) }
+            await Task.yield()
+        }
+        await model.tapSet(exercise: 0, number: 1)
+        await second?.value
+        XCTAssertEqual(api.progress.last, [0, 2])
+        XCTAssertFalse(model.hasUnsentSets)
+    }
+
+    func testATickMadeWhileTheRefusedOneWasOnItsWayStillGoesOut() async {
+        let api = FakeWorkoutAPI()
+        let model = await makeModel(api, plan: makePlan(.accepted))
+        api.progressError = APIClientError.unexpectedStatus(422)
+        var second: Task<Void, Never>?
+        api.beforeProgressAnswer = { [weak api] in
+            api?.beforeProgressAnswer = nil
+            second = Task { await model.tapSet(exercise: 1, number: 2) }
+        }
+        api.duringFetch = { [weak api] in api?.progressError = nil }
+        await model.tapSet(exercise: 0, number: 1)
+        await second?.value
+        XCTAssertEqual(api.progress, [[1, 0], [1, 2]])
+        XCTAssertFalse(model.hasUnsentSets)
+    }
+
+    // MARK: Two tabs of one day
+
+    func testAnotherTabKnowsTheSetsThatWaitThoughItsReadFails() async {
+        let api = FakeWorkoutAPI()
+        let store = WorkoutStore()
+        let dayTab = await makeModel(api, plan: makePlan(.accepted), store: store)
+        let today = await makeModel(api, plan: makePlan(.accepted), store: store)
+        api.progressError = offline
+        api.day = .failure(offline)
+        await today.tapSet(exercise: 0, number: 3)
+
+        await dayTab.follow(day: day)
+        XCTAssertEqual(dayTab.plan?.exercises.map(\.doneSets), [3, 0])
+        await dayTab.tapSet(exercise: 1, number: 1)
+        XCTAssertEqual(api.progress.last, [3, 1])
+    }
+
+    func testAnotherTabKnowsTheSetsThatArrivedThoughItsReadFails() async {
+        let api = FakeWorkoutAPI()
+        let store = WorkoutStore()
+        let dayTab = await makeModel(api, plan: makePlan(.accepted), store: store)
+        let today = await makeModel(api, plan: makePlan(.accepted), store: store)
+        await today.tapSet(exercise: 0, number: 3)
+        ServerWrites.note()
+        api.day = .failure(offline)
+
+        await dayTab.follow(day: day)
+        await dayTab.tapSet(exercise: 1, number: 1)
+        XCTAssertEqual(api.progress.last, [3, 1])
+    }
+
+    func testATapCountsFromTheDotsThePersonSaw() async {
+        let api = FakeWorkoutAPI()
+        let store = WorkoutStore()
+        let dayTab = await makeModel(api, plan: makePlan(.accepted), store: store)
+        let today = await makeModel(api, plan: makePlan(.accepted), store: store)
+        await today.tapSet(exercise: 0, number: 3)
+        // The other tab still draws no sets: its third dot fills, it does not take one back.
+        await dayTab.tapSet(exercise: 0, number: 3)
+        XCTAssertEqual(api.progress.last, [3, 0])
+    }
+
+    func testTheLineAboutWaitingSetsGoesOnceAnotherTabHasSentThem() async {
+        let api = FakeWorkoutAPI()
+        let store = WorkoutStore()
+        let today = await makeModel(api, plan: makePlan(.accepted), store: store)
+        api.progressError = offline
+        await today.tapSet(exercise: 0, number: 2)
+        XCTAssertEqual(today.message, WorkoutFormat.progressWaitsMessage)
+
+        api.progressError = nil
+        _ = await makeModel(api, plan: makePlan(.accepted), store: store)
+        XCTAssertTrue(store.waiting.isEmpty)
+        await today.show(date: day)
+        XCTAssertNil(today.message)
+    }
+
+    // MARK: Another server
+
+    func testTicksStayWithTheServerTheyWereMadeOn() async {
+        let first = FakeWorkoutAPI()
+        let second = FakeWorkoutAPI()
+        first.day = .success(WorkoutPlanDayDTO(date: day, plan: makePlan(.accepted), allowedExercises: []))
+        first.answer = .success(makePlan(.accepted))
+        second.day = first.day
+        second.answer = first.answer
+        var server = "one"
+        let model = WorkoutPlanViewModel(
+            apiProvider: { server == "one" ? first : second }, store: WorkoutStore(), server: { server }
+        )
+        await model.show(date: day)
+        first.progressError = offline
+        await model.tapSet(exercise: 0, number: 2)
+
+        server = "two"
+        await model.follow(day: day)
+        XCTAssertEqual(second.progress, [], "the other server never saw these sets")
+        XCTAssertEqual(model.plan?.exercises[0].doneSets, 0)
+        XCTAssertNil(model.message)
+
+        first.progressError = nil
+        server = "one"
+        await model.follow(day: day)
+        XCTAssertEqual(first.progress.last, [2, 0])
+    }
+
+    func testASendStopsWhenTheServerChangesUnderIt() async {
+        var server = "one"
+        let api = FakeWorkoutAPI()
+        let store = WorkoutStore()
+        let model = await makeModel(api, plan: makePlan(.accepted), store: store, server: { server })
+        var later: [Task<Void, Never>] = []
+        api.beforeProgressAnswer = { [weak api] in
+            api?.beforeProgressAnswer = nil
+            later.append(Task { await model.tapSet(exercise: 1, number: 2) })
+            later.append(Task { server = "two" })
+        }
+        await model.tapSet(exercise: 0, number: 1)
+        for task in later { await task.value }
+        XCTAssertEqual(api.progress, [[1, 0]], "the second tick belongs to the first server")
+        XCTAssertFalse(store.waiting.isEmpty)
+    }
+
+    func testAnotherServerIsReadAtOnceAndTheOldPlanLeavesTheScreen() async {
+        var server = "one"
+        let api = FakeWorkoutAPI()
+        let model = await makeModel(api, plan: makePlan(.accepted), server: { server })
+        server = "two"
+        // Before anything was read from the new server, a tap must not reach it.
+        await model.skip()
+        await model.tapSet(exercise: 0, number: 1)
+        await model.finish(markAll: true)
+        XCTAssertEqual(api.progress, [])
+        XCTAssertEqual(api.statuses, [])
+
+        api.day = .failure(offline)
+        await model.follow(day: day)
+        XCTAssertNil(model.plan)
+        XCTAssertEqual(model.state, .failure(offline.userMessage))
     }
 
     // MARK: The card

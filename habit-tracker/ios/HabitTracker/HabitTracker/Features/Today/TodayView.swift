@@ -34,7 +34,6 @@ struct TodayView: View {
     @State private var fieldCategory: CategoryDTO?
     @State private var whenCategory: CategoryDTO?
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.scenePhase) private var scenePhase
 
     init(viewModel: TodayViewModel, workout: WorkoutPlanViewModel, quickMarks: QuickMarksViewModel? = nil) {
         self.workout = workout
@@ -78,9 +77,9 @@ struct TodayView: View {
             _ = await (today, marks)
             await viewModel.loadTrendsIfMissing()
         }
-        .onChange(of: scenePhase) { old, new in
+        .onReturnFromBackground {
             // The day and the workout are read by the root, which shares them with the summary.
-            if DayView.shouldReread(from: old, to: new) { Task { await quickMarks.appear() } }
+            Task { await quickMarks.appear() }
         }
         .sheet(item: $selectedCategory) { category in
             QuickEntrySheet(category: category, viewModel: viewModel)

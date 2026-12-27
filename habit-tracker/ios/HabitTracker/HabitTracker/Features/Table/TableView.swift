@@ -1,4 +1,4 @@
-// [review:need-review] PHASE-03/327 — words of the screen in Russian
+// [review:need-review] PHASE-03/327 — words of the screen in Russian: days, numbers with a comma, «да»/«нет», the names of the fields behind a cell
 // [review:need-review] PHASE-01/32-ios-lime-tech-design-pass, PHASE-01/11-ios-read-cache, PHASE-01/208
 // summary: Table screen — Lime Tech dark restyle: contributions-style grid, lime-tinted filled cells, neon loader; offline banner atop when the window came from the read cache
 // [review:need-review] PHASE-03/310
@@ -95,8 +95,9 @@ struct TableView: View {
 
     private func dataRow(_ row: TableGridRow) -> some View {
         GridRow {
-            Text(row.date)
-                .font(DS.Typography.caption.monospaced())
+            Text(viewModel.dayTitle(row.date))
+                .font(DS.Typography.caption)
+                .monospacedDigit()
                 .foregroundStyle(DS.Palette.textSecondary)
                 .frame(width: Metrics.dateColumnWidth, alignment: .leading)
             ForEach(Array(viewModel.grid.columns.enumerated()), id: \.element.id) { index, column in
@@ -111,7 +112,7 @@ struct TableView: View {
         row: TableGridRow, column: TableGridColumn, cell: TableGridCell
     ) -> some View {
         if cell.isEmpty {
-            Text("—")
+            Text(ValueText.empty)
                 .foregroundStyle(DS.Palette.textDisabled)
                 .frame(width: Metrics.valueColumnWidth, alignment: .center)
         } else {
@@ -123,7 +124,7 @@ struct TableView: View {
                     title: column.title
                 )
             } label: {
-                Text(cell.value ?? "—")
+                Text(ValueText.value(cell.value, type: column.fieldType))
                     .font(DS.Typography.caption)
                     .foregroundStyle(DS.Palette.lime)
                     .lineLimit(1)
@@ -182,7 +183,7 @@ struct TableCellDetailSheet: View {
 
     private enum LoadState: Equatable {
         case loading
-        case loaded([EntryDTO])
+        case loaded([TableCellRecord])
         case failure(String)
     }
 
@@ -213,16 +214,16 @@ struct TableCellDetailSheet: View {
                 .font(DS.Typography.body)
                 .foregroundStyle(DS.Palette.danger)
                 .padding()
-        case .loaded(let entries) where entries.isEmpty:
+        case .loaded(let records) where records.isEmpty:
             Text("\(DayFormat.title(of: selection.date)): записей нет")
                 .font(DS.Typography.body)
                 .foregroundStyle(DS.Palette.textSecondary)
                 .padding()
-        case .loaded(let entries):
+        case .loaded(let records):
             List {
-                Section(selection.date) {
-                    ForEach(entries) { entry in
-                        entryRow(entry)
+                Section(DayFormat.title(of: selection.date)) {
+                    ForEach(records) { record in
+                        recordRow(record)
                     }
                     .listRowBackground(DS.Palette.card)
                 }
@@ -230,14 +231,14 @@ struct TableCellDetailSheet: View {
         }
     }
 
-    private func entryRow(_ entry: EntryDTO) -> some View {
+    private func recordRow(_ record: TableCellRecord) -> some View {
         VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-            ForEach(entry.values, id: \.fieldId) { value in
+            ForEach(record.lines) { line in
                 HStack {
-                    Text("Поле \(value.fieldId)")
+                    Text(line.name)
                         .foregroundStyle(DS.Palette.textSecondary)
                     Spacer()
-                    Text(value.value ?? "—")
+                    Text(line.value)
                         .foregroundStyle(DS.Palette.textPrimary)
                 }
                 .font(DS.Typography.body)
@@ -249,10 +250,9 @@ struct TableCellDetailSheet: View {
     private func load() async {
         state = .loading
         do {
-            let entries = try await viewModel.fetchCellEntries(
-                categoryId: selection.categoryId, date: selection.date
+            state = .loaded(
+                try await viewModel.fetchCellRecords(categoryId: selection.categoryId, date: selection.date)
             )
-            state = .loaded(entries)
         } catch let error as APIClientError {
             state = .failure(error.userMessage)
         } catch {

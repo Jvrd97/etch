@@ -236,3 +236,30 @@ final class TodayBarsTests: XCTestCase {
         XCTAssertTrue(screen.trends.isEmpty)
     }
 }
+
+final class ValueTextTests: XCTestCase {
+    private func field(_ id: Int, _ name: String, _ type: FieldTypeDTO) -> FieldDTO {
+        FieldDTO(id: id, name: name, fieldType: type, isRequired: false, defaultValue: nil, options: nil, order: id)
+    }
+
+    func testAnyScreenReadsAValueTheSameWay() {
+        let category = CategoryDTO(
+            id: 1, name: "Вода", icon: nil, color: nil, displayMode: "form", isActive: true,
+            fields: [field(1, "Литры", .number), field(2, "Утром", .boolean)]
+        )
+        let entry = EntryDTO(id: 1, categoryId: 1, entryDate: "2026-12-27", values: [
+            EntryValueDTO(fieldId: 1, value: "1.97"), EntryValueDTO(fieldId: 2, value: "false"), EntryValueDTO(fieldId: 9, value: "старое"),
+        ])
+        XCTAssertEqual(EntrySummary.line(for: entry, category: category), "Литры: 1,97, Утром: нет, старое")
+        XCTAssertEqual(QuickMarkWording.formatTotal(1.97), "1,97")
+        XCTAssertEqual(QuickMarkWording.formatTotal(0.1 + 0.2), "0,3")
+        XCTAssertEqual(QuickMarkWording.formatTotal(nil), "")
+        XCTAssertEqual(PlanFactLogic.valueText(fieldType: "number", raw: "7.4", unit: "км"), "7,4 км")
+        XCTAssertEqual(PlanFactLogic.valueText(fieldType: "text", raw: "7.4", unit: nil), "7.4", "a text stays as it was written")
+        XCTAssertEqual(DayFormat.title(of: "2026-12-24"), "24 декабря, чт")
+    }
+
+    func testTheOfflineLineSpeaksRussian() {
+        XCTAssertTrue(OfflineBanner.caption(for: Date()).hasPrefix("Нет связи · данные: сегодня"), OfflineBanner.caption(for: Date()))
+    }
+}

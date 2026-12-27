@@ -977,3 +977,16 @@ Avoid-стрик карточка «N дней чистый» на экране 
 - `HabitTrackerTests/APIClientLiveTests.swift` (mod) — ни один клиент не держит ответы на диске.
 
 Весь набор: 1390, 0 падений (iPhone 17, iOS 27.2). `Cache.db` после запуска: 0 ответов.
+
+## 2026-12-27 — PHASE-03/327, PHASE-03/328: круг 3 после ревью
+
+- `HabitTracker/Features/Training/WorkoutStore.swift` (new, был `WorkoutTicks.swift`) — одно знание о плане и неотправленных подходах на все вкладки, ключ — сервер и день.
+- `HabitTracker/Features/Training/WorkoutPlanViewModel.swift` (mod) — «Закончил», «Пропустить» и правка не ложатся на план, которого человек не видел; отметки двух вкладок складываются; другой сервер — другая тренировка.
+- `HabitTracker/App/ReturnWatch.swift` (new); `RootView`, `TodayView`, `DashboardView`, `DayView` (mod) — перечитывание только после настоящего фона.
+- `HabitTracker/Shared/ValueText.swift` (new); `TableView`, `TableGrid`, `TableViewModel`, `EntryEditView`, `EntriesView`, `QuickMarkWording`, `PlanFactLogic`, `DayFormat` (mod) — числа с запятой, «да»/«нет», даты словами, имена полей вместо номеров.
+- `HabitTracker/Features/Today/TodayViewModel.swift` (mod) — кольцо нового дня не рисуется по вчерашним записям.
+- `HabitTracker/DesignSystem/DesignSystem.swift` (mod) — отступы внутри лаймовой кнопки.
+- `OfflineBanner`, `SettingsView`, `JournalView`, `CategoriesViewModel`, `WorkoutFormat`, `WorkoutPlanView` (mod) — слова по-русски, лист тренировки тянется вниз.
+- Тесты: `WorkoutPlanTests`, `EtchRefreshTests`, `TableViewModelTests`, `CacheFirstScreensTests`, `DayLogicTests`, `TodayDetailViewModelsTests` (mod).
+
+Живой замер на своём сервере: холодный старт и возврат из фона — каждый запрос один раз. 7 намеренных поломок, все пойманы. Не проверено: устройство, VoiceOver.

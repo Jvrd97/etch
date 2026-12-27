@@ -1,3 +1,4 @@
+// [review:need-review] PHASE-03/327 — words in Russian
 // [review:need-review] PHASE-01/11-ios-read-cache
 // summary: honest "offline, showing cached data from <time>" banner shown on Today/Table when a load fell back to the read cache
 import SwiftUI
@@ -8,15 +9,15 @@ import SwiftUI
 struct OfflineBanner: View {
     let updatedAt: Date
 
-    /// "Offline · showing data from Jul 23, 14:05" — absolute so it stays honest
-    /// even if the screen sits open for hours.
+    /// «Нет связи · данные: сегодня, 14:05» — a clock time, not an age, so it
+    /// stays honest even if the screen sits open for hours.
     static func caption(for date: Date) -> String {
         let formatter = DateFormatter()
-        formatter.locale = .current
+        formatter.locale = Locale(identifier: "ru_RU")
         formatter.doesRelativeDateFormatting = true
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
-        return "Offline · showing data from \(formatter.string(from: date))"
+        return "Нет связи · данные: \(formatter.string(from: date).lowercased())"
     }
 
     var body: some View {

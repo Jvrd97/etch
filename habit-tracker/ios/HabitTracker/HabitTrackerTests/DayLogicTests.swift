@@ -111,13 +111,16 @@ final class DayLogicTests: XCTestCase {
         XCTAssertEqual(DayFormat.markAccessibilityLabel(for: "Релиз iOS", state: nil), "Отметка «Релиз iOS»: не отмечено")
     }
 
-    func testTheScreenRereadsWhenTheSceneBecomesActiveFromAnyOtherPhase() {
+    func testScreensRereadAfterTheBackgroundOnly() {
+        func returns(_ phases: [ScenePhase]) -> [Bool] {
+            var watch = ReturnWatch()
+            return phases.map { watch.isReturn($0) }
+        }
+        XCTAssertEqual(returns([.inactive, .active]), [false, false], "the start: the screens read on their own")
+        XCTAssertEqual(returns([.active, .inactive, .active]), [false, false, false], "the Control Center")
         // SwiftUI reports .background -> .inactive -> .active, never .background -> .active.
-        XCTAssertTrue(DayView.shouldReread(from: .inactive, to: .active))
-        XCTAssertTrue(DayView.shouldReread(from: .background, to: .active))
-        XCTAssertFalse(DayView.shouldReread(from: .active, to: .inactive))
-        XCTAssertFalse(DayView.shouldReread(from: .background, to: .inactive))
-        XCTAssertFalse(DayView.shouldReread(from: .active, to: .active))
+        XCTAssertEqual(returns([.inactive, .background, .inactive, .active]), [false, false, false, true])
+        XCTAssertEqual(returns([.background, .active, .inactive, .active]), [false, true, false, false], "one return, one read")
     }
 
     func testAnchorsHintIsShownOnlyWhenTheDayHasAnchors() {

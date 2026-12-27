@@ -40,6 +40,8 @@ enum DayFormat {
     }
 
     private static let dayStringFormatter = makeFormatter(dateFormat: "yyyy-MM-dd", timeZone: calendar.timeZone)
+    private static let shortTitleFormatter = makeFormatter(dateFormat: "d MMM, EEE", locale: "ru_RU", timeZone: calendar.timeZone)
+    private static let shortYearFormatter = makeFormatter(dateFormat: "d MMM yyyy", locale: "ru_RU", timeZone: calendar.timeZone)
     private static let titleFormatter = makeFormatter(dateFormat: "d MMMM, EEE", locale: "ru_RU", timeZone: calendar.timeZone)
 
     /// One `HH:mm` formatter per zone: a zone is never set on a shared formatter, so a read in
@@ -74,9 +76,15 @@ enum DayFormat {
     }
 
     /// `2026-10-25` as "25 октября, вс".
+    static func shortTitle(of day: String, withYear: Bool) -> String {
+        guard let date = dayStringFormatter.date(from: day) else { return day }
+        // The formatter writes «27 дек., Вс»: a column of days reads better without the stop and the capital.
+        return (withYear ? shortYearFormatter : shortTitleFormatter).string(from: date).replacingOccurrences(of: ".", with: "").lowercased()
+    }
+
     static func title(of day: String) -> String {
         guard let date = dayStringFormatter.date(from: day) else { return day }
-        return titleFormatter.string(from: date)
+        return titleFormatter.string(from: date).lowercased()
     }
 
     // MARK: Plan windows

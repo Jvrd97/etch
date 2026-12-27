@@ -207,11 +207,20 @@ final class TableViewModel: ObservableObject {
 
     /// Source entries behind a cell: the day's records for the tapped habit,
     /// which the aggregated value was composed from.
-    func fetchCellEntries(categoryId: Int, date: String) async throws -> [EntryDTO] {
+    func fetchCellRecords(categoryId: Int, date: String) async throws -> [TableCellRecord] {
         guard let api = apiProvider() else {
             throw APIClientError.invalidBaseURL
         }
-        return try await api.fetchEntries(categoryId: categoryId, date: date)
+        async let entriesTask = api.fetchEntries(categoryId: categoryId, date: date)
+        async let categoriesTask = api.fetchCategories()
+        let (entries, categories) = try await (entriesTask, categoriesTask)
+        let fields = categories.first { $0.id == categoryId }?.fields ?? []
+        return entries.map { TableCellRecord(entry: $0, fields: fields) }
+    }
+
+    /// The date column; the year is named only when it is not the running one.
+    func dayTitle(_ day: String) -> String {
+        ValueText.day(day, today: dateFormatter.string(from: now()))
     }
 
     private func pageStart(endingAt end: Date) -> Date {

@@ -163,7 +163,7 @@ struct JournalComposeView: View {
                 }
                 .listRowBackground(DS.Palette.card)
                 Section("Метки") {
-                    TextField("comma, separated, tags", text: $viewModel.draftTags)
+                    TextField("через запятую: работа, спорт", text: $viewModel.draftTags)
                         .autocorrectionDisabled()
                 }
                 .listRowBackground(DS.Palette.card)

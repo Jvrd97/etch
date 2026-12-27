@@ -248,6 +248,8 @@ struct LimeButtonStyle: ButtonStyle {
         configuration.label
             .font(DS.Typography.card)
             .foregroundStyle(prominent ? Color.black : DS.Palette.lime)
+            // Inside the frame: a button as wide as its words keeps them off its edges.
+            .padding(.horizontal, DS.Spacing.lg)
             .frame(maxWidth: .infinity)
             .padding(.vertical, DS.Spacing.md)
             .background(

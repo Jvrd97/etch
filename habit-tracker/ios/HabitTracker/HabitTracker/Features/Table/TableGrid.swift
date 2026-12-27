@@ -1,5 +1,7 @@
 // [review:need-review] PHASE-01/06-ios-table-view
 // summary: pure mapping of GET /table response into a days×habits grid (columns, rows, cells)
+// [review:need-review] PHASE-03/327
+// summary: PHASE-03/327 — the records behind a cell with the names of their fields
 import Foundation
 
 /// One column of the table = one habit (category), surfaced through its primary field.
@@ -31,6 +33,32 @@ struct TableGridRow: Identifiable, Equatable {
     let cells: [TableGridCell]
 
     var id: String { date }
+}
+
+/// One record behind a cell, as the sheet lists it: the fields in the order of the form, by their names.
+struct TableCellRecord: Identifiable, Equatable {
+    struct Line: Identifiable, Equatable {
+        let id: Int
+        let name: String
+        let value: String
+    }
+
+    let id: Int
+    let lines: [Line]
+
+    init(entry: EntryDTO, fields: [FieldDTO]) {
+        let values = Dictionary(entry.values.map { ($0.fieldId, $0.value) }, uniquingKeysWith: { _, last in last })
+        id = entry.id
+        let named = fields.sorted { $0.order < $1.order }.compactMap { field -> Line? in
+            guard let value = values[field.id] else { return nil }
+            return Line(id: field.id, name: field.name, value: ValueText.value(value, type: field.fieldType))
+        }
+        let known = Set(fields.map(\.id))
+        // A field deleted since the record was made has no name left, but its value is still the person's.
+        lines = named + entry.values.filter { !known.contains($0.fieldId) }.map {
+            Line(id: $0.fieldId, name: "Удалённое поле", value: $0.value ?? ValueText.empty)
+        }
+    }
 }
 
 /// Immutable days×habits grid built from a `TableResponseDTO`.
