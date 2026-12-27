@@ -997,3 +997,4 @@ Avoid-стрик карточка «N дней чистый» на экране 
 - `DayView.swift` (mod) — «потянуть вниз» перечитывает и тренировку.
 - `ValueText.swift`, `RolesView`, `RolesFormat`, `GoalsView`, `JournalView`, `InsightsView`, `DayFormat` (mod) — даты и квартал словами.
 - Тесты: `WorkoutPlanTests` (+4, сначала падали), `EtchRefreshTests` (+1), `RolesFormatTests` (mod).
+- Под сервер #325 круга 3: правка тренировки, законченной на другом устройстве (409), говорит об этом и перечитывает план. `RoleRulesView` — дата словами; `project.yml` — версия 1.1.

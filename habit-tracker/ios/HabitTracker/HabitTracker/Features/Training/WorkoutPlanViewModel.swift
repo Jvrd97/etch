@@ -211,8 +211,19 @@ final class WorkoutPlanViewModel: ObservableObject {
     /// the sets of the movements that stay, so it must have them first.
     func save(_ draft: WorkoutDraft) async -> Bool {
         guard await setsArrived() else { return false }
-        return await write { try await $0.saveWorkoutPlan(date: $1, draft.payload) }
+        let key = shown
+        return await write { api, day in
+            do {
+                return try await api.saveWorkoutPlan(date: day, draft.payload)
+            } catch APIClientError.unexpectedStatus(409) {
+                // The server refuses an edit only over a finished workout: it was closed on another device.
+                await self.read(key)
+                throw FinishedElsewhere()
+            }
+        }
     }
+
+    private struct FinishedElsewhere: Error {}
 
     @discardableResult
     private func write(_ call: (WorkoutPlanAPI, String) async throws -> WorkoutPlanDTO) async -> Bool {
@@ -229,7 +240,9 @@ final class WorkoutPlanViewModel: ObservableObject {
             take(try await call(api, key.day), of: key)
             return true
         } catch {
-            if key == shown { message = WorkoutFormat.message(for: error) }
+            if key == shown {
+                message = error is FinishedElsewhere ? WorkoutFormat.finishedElsewhereMessage : WorkoutFormat.message(for: error)
+            }
             return false
         }
     }

@@ -446,6 +446,17 @@ final class WorkoutPlanViewModelTests: XCTestCase {
         XCTAssertNil(model.message)
     }
 
+    func testAnEditOfAWorkoutFinishedElsewhereSaysSoAndShowsIt() async {
+        let api = FakeWorkoutAPI()
+        let model = await makeModel(api, plan: makePlan(.accepted))
+        api.answer = .failure(APIClientError.unexpectedStatus(409))
+        api.day = .success(WorkoutPlanDayDTO(date: day, plan: makePlan(.done, done: [4, 3]), allowedExercises: []))
+        let isSaved = await model.save(WorkoutDraft(plan: makePlan(.accepted)))
+        XCTAssertFalse(isSaved)
+        XCTAssertEqual(model.message, WorkoutFormat.finishedElsewhereMessage)
+        XCTAssertEqual(model.plan?.status, .done)
+    }
+
     func testTicksDroppedByAReadOfAnotherPlanAreNotDroppedInSilence() async {
         let api = FakeWorkoutAPI()
         let model = await makeModel(api, plan: makePlan(.accepted))
