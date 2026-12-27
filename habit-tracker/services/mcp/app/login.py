@@ -1,5 +1,5 @@
 # [review:need-review] PHASE-03/326
-# summary: the page where the owner lets a client in — password with attempt limits, a double-submit CSRF token plus an Origin check, headers against framing and caching, and what is being allowed spelled out
+# summary: the page where the owner lets a client in — password with attempt limits, a double-submit CSRF token plus an Origin check, headers against framing and caching, and what is being allowed, and to whose account, spelled out
 """
 The login page.
 
@@ -92,18 +92,18 @@ class LoginPage:
         secret = request.query_params.get("request", "")
         pending = await self._provider.pending(secret)
         if pending is None:
-            return _message(GONE, 400)
+            return message_page(GONE, 400)
         return self._form(request, secret, pending)
 
     async def submit(self, request: Request) -> Response:
         form = await request.form()
         fields = {name: value for name, value in form.items() if isinstance(value, str)}
         if not self._is_own_form(request, fields.get("csrf", "")):
-            return _message(FORGED, 403)
+            return message_page(FORGED, 403)
         secret = fields.get("request", "")
         pending = await self._provider.pending(secret)
         if pending is None:
-            return _message(GONE, 400)
+            return message_page(GONE, 400)
         if fields.get("decision") != "allow":
             logger.info("sign-in declined")
             return _go(await self._provider.deny(secret))
@@ -111,7 +111,7 @@ class LoginPage:
         source = client_source(request, trust_proxy=self._trust_proxy)
         if not self._throttle.admit(source):
             logger.warning("sign-in blocked: too many attempts")
-            return _message(BLOCKED, 429, {"Retry-After": str(WINDOW_S)})
+            return message_page(BLOCKED, 429, {"Retry-After": str(WINDOW_S)})
         if not await to_thread.run_sync(
             self._password.verify, fields.get("password", ""), limiter=self._checks
         ):
@@ -139,19 +139,27 @@ class LoginPage:
         error: str = "",
         status: int = 200,
     ) -> Response:
-        # Kept while it is valid, so that two tabs do not spoil each other.
+        # The cookie is Strict, so it does not come along when Claude sends the
+        # browser here: each connection starts with a new token, and a form still
+        # open in another tab goes stale. It does come after a wrong password,
+        # and then the token stays the same.
         csrf = request.cookies.get(self._cookie, "")
         if CSRF_TOKEN.fullmatch(csrf) is None:
             csrf = secrets.token_urlsafe(CSRF_BYTES)
         if is_loopback(pending.redirect_uri):
             goes_to = (
-                "Доступ получит программа на этом компьютере (localhost), например "
-                "Claude Code. Разрешайте, только если вы сами запустили подключение."
+                "Доступ получит программа на этом компьютере (localhost), из которой "
+                "начато подключение, например Claude Code. Разрешайте, только если "
+                "вы сами только что начали подключение."
             )
         else:
+            # The address is the same for every user of claude.ai, so it cannot
+            # tell the owner's account from that of whoever sent him the link.
             goes_to = (
-                f"Доступ получит {urlsplit(pending.redirect_uri).hostname}. "
-                "Разрешайте, только если вы сами начали подключение."
+                f"Доступ получит тот аккаунт {urlsplit(pending.redirect_uri).hostname}, "
+                "из которого начато подключение, — даже если это чужой аккаунт. "
+                "Разрешайте, только если вы сами только что начали подключение в "
+                "своём Claude."
             )
         body = f"""<h1>Вход в Etch</h1>
 <p>Подключается клиент, который назвал себя «{escape(pending.client_name)}».</p>
@@ -183,11 +191,11 @@ class LoginPage:
 
 def _go(location: str | None) -> Response:
     if location is None:
-        return _message(GONE, 400)
+        return message_page(GONE, 400)
     return RedirectResponse(location, 303, headers={"Cache-Control": "no-store"})
 
 
-def _message(
+def message_page(
     text: str, status: int, headers: dict[str, str] | None = None
 ) -> HTMLResponse:
     page = _page(f"<h1>Вход в Etch</h1><p>{escape(text)}</p>", status)

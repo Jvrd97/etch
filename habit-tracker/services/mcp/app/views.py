@@ -29,7 +29,7 @@ from pydantic import (
 )
 
 from app.backend import read
-from app.text import clean_text, is_dose_unit
+from app.text import HIDDEN_DOSE, clean_text, is_shown_unit
 
 OwnerText = Annotated[str, AfterValidator(clean_text)]
 
@@ -79,7 +79,7 @@ class DayHead(View):
 
 class PlanItem(View):
     id: UUID
-    code: str | None
+    code: OwnerText | None
     kind: str
     rigidity: str
     text_plain: OwnerText
@@ -281,7 +281,7 @@ class HabitButton(View):
     label: OwnerText
     kind: str
     step: float | None
-    unit_label: str | None
+    unit_label: OwnerText | None
     today_total: float | None
     done: bool
     planned: bool
@@ -291,9 +291,11 @@ class HabitButton(View):
         """
         «400» beside «Магний» is a dose with or without its unit.
 
-        A number therefore leaves only with a unit that is known not to be one.
+        A number therefore leaves only with a unit that is listed as harmless; a
+        list of dose units would miss the one the owner made up.
         """
-        if not self.unit_label or is_dose_unit(self.unit_label):
+        is_dose = HIDDEN_DOSE in self.label
+        if is_dose or not self.unit_label or not is_shown_unit(self.unit_label):
             self.step = self.unit_label = self.today_total = None
         return self
 

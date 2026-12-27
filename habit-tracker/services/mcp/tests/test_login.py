@@ -1,13 +1,18 @@
 # [review:need-review] PHASE-03/326
-# summary: the login page — password limits per address and in total, CSRF and framing, a request usable once, refusal, escaped client names, and logs that carry no secret
+# summary: the login page — password limits per address and in total, CSRF and framing, a request usable once, refusal, client names cut, cleaned and escaped, one password check at a time, and logs that carry no secret
 from __future__ import annotations
 
+import asyncio
 import logging
+import threading
+import time
 
 import httpx2
 import pytest
 
 from app.login import ATTEMPTS_PER_SOURCE, ATTEMPTS_TOTAL, WINDOW_S
+from app.oauth import MAX_CLIENT_NAME
+from app.password import PasswordHash
 from tests.conftest import PASSWORD, PUBLIC_URL, Clock
 from tests.flow import (
     HOSTED,
@@ -133,6 +138,11 @@ async def test_the_page_names_where_the_answer_goes(client: httpx2.AsyncClient) 
     hosted = await open_login(client, await client_id_for(client))
     assert "claude.ai" in hosted.html
     assert "localhost" not in hosted.html
+    # A stranger's claude.ai looks the same from here, so the page says it aloud.
+    assert "аккаунт claude.ai, из которого начато подключение" in " ".join(
+        hosted.html.split()
+    )
+    assert "чужой аккаунт" in hosted.html
 
     local = await open_login(client, await client_id_for(client, LOOPBACK), LOOPBACK)
     assert "localhost" in local.html
@@ -147,6 +157,73 @@ async def test_a_client_name_is_text_not_markup(client: httpx2.AsyncClient) -> N
     assert "<script" not in form.html
     assert "&lt;script&gt;" in form.html
     assert len(form.html) < 6000
+
+
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [
+        ("Claude\u200b\u202e\n Code", "Claude Code"),
+        ("\u3164\u200b", "без имени"),
+        ("n" * 500, "n" * MAX_CLIENT_NAME),
+        (None, "без имени"),
+    ],
+)
+async def test_a_client_name_is_cut_and_cleaned(
+    client: httpx2.AsyncClient, name: str | None, shown: str
+) -> None:
+    answer = await register(client, client_name=name)
+
+    form = await open_login(client, answer.json()["client_id"])
+
+    assert f"«{shown}»" in form.html
+
+
+@pytest.mark.parametrize("seed", ["1тысяч", "1 000 ", "\u0315\u0316"])
+async def test_a_huge_client_name_costs_nothing(
+    client: httpx2.AsyncClient, seed: str
+) -> None:
+    """
+    One such request, sent without a password, used to stop the service.
+
+    Long enough to take seconds if it is worked through, and only seconds.
+    """
+    name = seed * (20_000 // len(seed))
+
+    started = time.perf_counter()
+    answer = await register(client, client_name=name)
+
+    assert answer.status_code == 201
+    assert time.perf_counter() - started < 1
+
+
+async def test_passwords_are_checked_one_at_a_time(
+    client: httpx2.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each check takes 32 MiB: thirty at once would take a gigabyte."""
+    lock, running, most = threading.Lock(), 0, 0
+
+    def verify(_: PasswordHash, password: str) -> bool:
+        nonlocal running, most
+        with lock:
+            running += 1
+            most = max(most, running)
+        time.sleep(0.02)
+        with lock:
+            running -= 1
+        return False
+
+    form = await open_login(client, await client_id_for(client))
+    monkeypatch.setattr(PasswordHash, "verify", verify)
+
+    answers = await asyncio.gather(
+        *(
+            submit(client, form, "no", address=f"198.51.100.{number}")
+            for number in range(6)
+        )
+    )
+
+    assert {one.status_code for one in answers} == {403}
+    assert most == 1
 
 
 async def test_logs_carry_neither_password_nor_token_nor_address(

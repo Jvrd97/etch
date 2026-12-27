@@ -1,5 +1,5 @@
 # [review:need-review] PHASE-03/326
-# summary: the assembled app — the SDK's MCP endpoint and authorization server, its metadata narrowed to what is really accepted, `iss` on every answer of /authorize, the login page, and the Host and body-size limits around all of it
+# summary: the assembled app — the SDK's MCP endpoint and authorization server, the stricter routes in front of it, the login page, and around all of it the limits on Host, on the size of a body and on its time
 from __future__ import annotations
 
 import time
@@ -7,19 +7,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
 import httpx2
-from mcp.server.auth.handlers.authorize import AuthorizationHandler
-from mcp.server.auth.handlers.metadata import MetadataHandler
-from mcp.server.auth.provider import construct_redirect_uri
-from mcp.server.auth.routes import (
-    AUTHORIZATION_PATH,
-    build_metadata,
-    cors_middleware,
-)
-from mcp.server.auth.settings import (
-    AuthSettings,
-    ClientRegistrationOptions,
-    RevocationOptions,
-)
+from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import (
     RequestBodyLimitMiddleware,
@@ -31,7 +19,9 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from app.auth_routes import REGISTRATION, REVOCATION, auth_routes
 from app.backend import Backend
+from app.body import BodyDeadlineMiddleware
 from app.config import MCP_PATH, Settings
 from app.journal import FILE_NAME, Journal
 from app.login import (
@@ -40,21 +30,15 @@ from app.login import (
     WINDOW_S,
     LoginPage,
 )
-from app.oauth import LOGIN_PATH, PUBLIC_CLIENT, SCOPE, OwnerAuthProvider
+from app.oauth import SCOPE, OwnerAuthProvider
 from app.store import Store
 from app.throttle import AttemptThrottle
 from app.tools import INSTRUCTIONS, register_tools
 
-METADATA_PATH = "/.well-known/oauth-authorization-server"
 HEALTH_PATH = "/healthz"
 # The largest honest request is a workout of a dozen exercises.
 MAX_BODY_BYTES = 256 * 1024
-
-
-REGISTRATION = ClientRegistrationOptions(
-    enabled=True, valid_scopes=[SCOPE], default_scopes=[SCOPE]
-)
-REVOCATION = RevocationOptions(enabled=True)
+BODY_TIMEOUT_S = 10.0
 
 
 def _auth_settings(settings: Settings) -> AuthSettings:
@@ -71,37 +55,6 @@ def _auth_settings(settings: Settings) -> AuthSettings:
             "revocation_options": REVOCATION,
         }
     )
-
-
-def _metadata_route(auth: AuthSettings) -> Route:
-    """The SDK's document, minus client secrets and plus the `iss` parameter."""
-    metadata = build_metadata(auth.issuer_url, None, REGISTRATION, REVOCATION)
-    metadata.token_endpoint_auth_methods_supported = [PUBLIC_CLIENT]
-    metadata.revocation_endpoint_auth_methods_supported = [PUBLIC_CLIENT]
-    metadata.authorization_response_iss_parameter_supported = True
-    methods = ["GET", "OPTIONS"]
-    return Route(
-        METADATA_PATH,
-        cors_middleware(MetadataHandler(metadata).handle, methods),
-        methods=methods,
-    )
-
-
-def _authorize_route(settings: Settings, provider: OwnerAuthProvider) -> Route:
-    """The SDK's handler; its error redirects lack the `iss` the metadata promises."""
-    handler = AuthorizationHandler(provider)
-    login = f"{settings.public_url}{LOGIN_PATH}?"
-
-    async def authorize(request: Request) -> Response:
-        response = await handler.handle(request)
-        location = response.headers.get("location")
-        if location is not None and not location.startswith(login):
-            response.headers["location"] = construct_redirect_uri(
-                location, iss=settings.public_url
-            )
-        return response
-
-    return Route(AUTHORIZATION_PATH, authorize, methods=["GET", "POST"])
 
 
 async def _healthz(_: Request) -> Response:
@@ -150,16 +103,17 @@ def create_app(
             allowed_hosts=[settings.netloc], allowed_origins=[settings.public_url]
         ),
     )
-    # The first matching route wins, so these two stand in for the SDK's own.
+    # The first matching route wins, so these stand in for the SDK's own.
     app.router.routes[:0] = [
-        _metadata_route(auth),
-        _authorize_route(settings, provider),
+        *auth_routes(settings, auth, provider, clock),
         *LoginPage(settings, provider, throttle).routes(),
         Route(HEALTH_PATH, _healthz, methods=["GET"]),
     ]
     app.add_middleware(RequestBodyLimitMiddleware, max_body_size=MAX_BODY_BYTES)
-    # Outermost: under a foreign name nothing answers, not even the metadata.
+    # Under a foreign name nothing answers, not even the metadata.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=[settings.hostname])
+    # Outermost, to see every answer that is given before the body has come.
+    app.add_middleware(BodyDeadlineMiddleware, seconds=BODY_TIMEOUT_S)
 
     sessions = app.router.lifespan_context
 

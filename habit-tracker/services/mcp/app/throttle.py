@@ -1,7 +1,7 @@
 # [review:need-review] PHASE-03/326
-# summary: limiter of password attempts per address and in total over one sliding window, and the address an attempt is counted against
+# summary: limiter of attempts per address and in total over one sliding window — for the password, for registering a client and for asking to sign in — and the address an attempt is counted against
 """
-How many times a password may be guessed.
+How many times something may be tried: a password above all.
 
 An attempt is counted before the password is checked and stays counted when it
 was wrong, so a burst of parallel guesses is limited like a slow sequence. One

@@ -42,6 +42,7 @@ MAX_SETS = 10
 # The vocabulary of the backend for a mark somebody else than a screen made.
 MARK_SOURCE = "agent"
 WORKOUT_SOURCE = "mcp"
+DONE = "done"
 
 INSTRUCTIONS = """\
 Etch — личный трекер владельца: план дня, привычки, здоровье, тренировки.
@@ -59,12 +60,6 @@ Etch — личный трекер владельца: план дня, прив
 
 READS = ToolAnnotations(
     read_only_hint=True,
-    destructive_hint=False,
-    idempotent_hint=True,
-    open_world_hint=False,
-)
-ADDS = ToolAnnotations(
-    read_only_hint=False,
     destructive_hint=False,
     idempotent_hint=True,
     open_world_hint=False,
@@ -90,6 +85,15 @@ HOW_MANY_SETS = (
 )
 SETS_ARE_FOR_DONE = "done_sets и all_as_planned передают только вместе со status=done."
 NO_WORKOUT = "В Etch нет плана тренировки на этот день."
+ALREADY_DONE = (
+    "Тренировка этого дня уже закрыта: новый план стёр бы сделанные подходы. "
+    "Изменить её может только человек в самом Etch."
+)
+# The refusal of the backend names the area of a complaint; this one does not.
+CLOSED_MOVEMENT = (
+    "Etch не принял план: какое-то упражнение сегодня закрыто или значения не "
+    "подходят. Составь план из allowed_exercises в etch_workout_get."
+)
 
 DateArg = Annotated[Day, Field(description="День, YYYY-MM-DD")]
 PositiveFinite = Annotated[float, Field(gt=0, allow_inf_nan=False)]
@@ -231,10 +235,13 @@ def _register_marks(
     @server.tool(
         title="Отметить привычку",
         description=(
-            "Нажать кнопку привычки. Повтор с тем же idempotency_key возвращает ту "
-            "же отметку и ничего не добавляет."
+            "Нажать кнопку привычки. Кнопка вида set_value заменяет значение дня, "
+            "остальные добавляют запись. Повтор с тем же idempotency_key возвращает "
+            "ту же отметку и ничего не меняет."
         ),
-        annotations=ADDS,
+        # A hint belongs to the tool, not to a call: `set_value` replaces a value,
+        # so the whole tool is announced as one that can.
+        annotations=REPLACES,
     )
     async def etch_mark_habit(
         quick_mark_id: Annotated[int, Field(ge=1, description="Из etch_habits")],
@@ -302,7 +309,7 @@ def _register_marks(
             )
             undone = read(UndoView, reply.data)
             entry.on = undone.entry_date
-            await to_thread.run_sync(store.forget_mark, event_id)
+            await to_thread.run_sync(store.mark_undone, event_id)
         return undone
 
     @server.tool(
@@ -373,7 +380,8 @@ def _register_workouts(server: MCPServer, backend: Backend, journal: Journal) ->
         title="Записать тренировку",
         description=(
             "Записать план тренировки на день целиком; он сразу принят и заменяет "
-            "прежний. Упражнения бери из allowed_exercises."
+            "прежний. Закрытую тренировку не меняет. Упражнения бери из "
+            "allowed_exercises."
         ),
         annotations=REPLACES,
     )
@@ -384,10 +392,15 @@ def _register_workouts(server: MCPServer, backend: Backend, journal: Journal) ->
         exercises: Annotated[list[ExerciseIn], Field(min_length=1, max_length=30)],
         why: Annotated[str, Field(max_length=1000)] = "",
     ) -> WorkoutPlan:
+        path = f"/training/plan/{date.isoformat()}"
+        # Asked first, because a PUT over a closed workout drops its sets.
+        current = read(WorkoutView, await backend.get(path)).plan
+        if current is not None and current.status == DONE:
+            raise ToolError(ALREADY_DONE)
         async with journal.writing("etch_workout_set", on=date):
             reply = await backend.send(
                 "PUT",
-                f"/training/plan/{date.isoformat()}",
+                path,
                 body={
                     "title": title,
                     "minutes": minutes,
@@ -395,7 +408,7 @@ def _register_workouts(server: MCPServer, backend: Backend, journal: Journal) ->
                     "source": WORKOUT_SOURCE,
                     "exercises": [one.model_dump() for one in exercises],
                 },
-                shown=HTTPStatus.UNPROCESSABLE_ENTITY,
+                errors={409: ALREADY_DONE, 422: CLOSED_MOVEMENT},
             )
             return read(WorkoutPlan, reply.data)
 
@@ -423,7 +436,7 @@ def _register_workouts(server: MCPServer, backend: Backend, journal: Journal) ->
         ] = False,
     ) -> WorkoutPlan:
         path = f"/training/plan/{date.isoformat()}"
-        if status == "done":
+        if status == DONE:
             # `done` counts the sets marked by then. Without them the workout
             # would be stored empty and the week would not grow.
             is_said_once = (done_sets is None) == all_as_planned
@@ -454,7 +467,6 @@ def _register_workouts(server: MCPServer, backend: Backend, journal: Journal) ->
                 "POST",
                 f"{path}/status",
                 body={"status": status},
-                errors={404: NO_WORKOUT},
-                shown=HTTPStatus.UNPROCESSABLE_ENTITY,
+                errors={404: NO_WORKOUT, 422: CLOSED_MOVEMENT},
             )
             return read(WorkoutPlan, reply.data)

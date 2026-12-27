@@ -1,5 +1,5 @@
 # [review:need-review] PHASE-03/326
-# summary: SQLite behind the sign-in — clients, login requests, codes and token chains, with every secret reduced to its sha256 on the way in, single-use enforced by one UPDATE and a replay ending the whole chain; also the marks this service made
+# summary: SQLite behind the sign-in — clients, login requests, codes and token chains, with every secret reduced to its sha256 on the way in, single-use enforced by one UPDATE, a replay ending the whole chain and a chain ending on its own after ninety days; also the marks this service made, undone ones included
 """
 What the service remembers.
 
@@ -30,11 +30,15 @@ LOGIN_TTL_S = 10 * 60
 CODE_TTL_S = 5 * 60
 ACCESS_TTL_S = 60 * 60
 REFRESH_TTL_S = 30 * 24 * 60 * 60
+# Every refresh starts the thirty days anew, so without an end of its own a stolen
+# token that nobody else uses would live for ever.
+CHAIN_TTL_S = 90 * 24 * 60 * 60
 # Claude registers a client before the person has seen the login page; one that
 # nobody approved is of no use the next day.
 WAITING_CLIENT_TTL_S = 24 * 60 * 60
 # Registration is open to anyone who finds the address, so what it can leave
-# behind is capped and the oldest goes first.
+# behind is capped and the oldest goes first. Only clients nobody has let in are
+# counted and only they are dropped.
 MAX_WAITING = 1000
 PRIVATE_FILE = 0o600
 PRIVATE_DIR = 0o700
@@ -66,6 +70,7 @@ CREATE TABLE IF NOT EXISTS auth_code (
     redirect_uri_explicit INTEGER NOT NULL,
     code_challenge TEXT NOT NULL,
     expires_at REAL NOT NULL,
+    chain_ends_at REAL NOT NULL,
     used INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS token (
@@ -74,10 +79,14 @@ CREATE TABLE IF NOT EXISTS token (
     client_id TEXT NOT NULL REFERENCES client ON DELETE CASCADE,
     chain_id TEXT NOT NULL,
     expires_at REAL NOT NULL,
+    chain_ends_at REAL NOT NULL,
     used INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS token_chain ON token (chain_id);
-CREATE TABLE IF NOT EXISTS own_mark (event_id INTEGER PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS own_mark (
+    event_id INTEGER PRIMARY KEY,
+    undone INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS grant_scope (fingerprint TEXT PRIMARY KEY);
 """
 
@@ -188,6 +197,13 @@ class Store:
             row["client_id"], row["name"], tuple(json.loads(row["redirect_uris"]))
         )
 
+    def has_signed_in(self, client_id: str) -> bool:
+        with self._transaction() as db:
+            row = db.execute(
+                "SELECT approved FROM client WHERE client_id = ?", (client_id,)
+            ).fetchone()
+        return row is not None and bool(row["approved"])
+
     def add_login_request(
         self,
         secret: str,
@@ -212,10 +228,15 @@ class Store:
                     now,
                 ),
             )
+            waiting = (
+                "SELECT login_request.rowid FROM login_request"
+                " JOIN client USING (client_id) WHERE approved = 0"
+            )
             db.execute(
-                "DELETE FROM login_request WHERE created_at < ? OR rowid NOT IN"
-                " (SELECT rowid FROM login_request"
-                " ORDER BY created_at DESC, rowid DESC LIMIT ?)",
+                "DELETE FROM login_request WHERE created_at < ?"
+                f" OR (rowid IN ({waiting}) AND rowid NOT IN ({waiting}"
+                " ORDER BY login_request.created_at DESC, login_request.rowid DESC"
+                " LIMIT ?))",
                 (now - LOGIN_TTL_S, MAX_WAITING),
             )
 
@@ -247,6 +268,7 @@ class Store:
         self, secret: str, code: str | None = None
     ) -> LoginRequest | None:
         """Answer the request once: with `code` the owner agreed, without — not."""
+        now = self._clock()
         with self._transaction() as db:
             request = self._login_request(db, secret)
             if request is None:
@@ -259,8 +281,8 @@ class Store:
                 )
                 db.execute(
                     "INSERT INTO auth_code (hash, client_id, chain_id, redirect_uri,"
-                    " redirect_uri_explicit, code_challenge, expires_at)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    " redirect_uri_explicit, code_challenge, expires_at,"
+                    " chain_ends_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         _sha256(code),
                         request.client_id,
@@ -268,7 +290,8 @@ class Store:
                         request.redirect_uri,
                         request.redirect_uri_explicit,
                         request.code_challenge,
-                        self._clock() + CODE_TTL_S,
+                        now + CODE_TTL_S,
+                        now + CHAIN_TTL_S,
                     ),
                 )
         return request
@@ -318,7 +341,8 @@ class Store:
         now = self._clock()
         with self._transaction() as db:
             row = db.execute(
-                f"SELECT client_id, chain_id FROM {table} WHERE hash = ?",
+                f"SELECT client_id, chain_id, chain_ends_at FROM {table}"
+                " WHERE hash = ?",
                 (_sha256(secret),),
             ).fetchone()
             if row is None:
@@ -333,11 +357,19 @@ class Store:
                 return False
             db.execute("DELETE FROM token WHERE expires_at <= ?", (now,))
             db.execute("DELETE FROM auth_code WHERE expires_at <= ?", (now,))
+            chain_ends_at = row["chain_ends_at"]
             db.executemany(
-                "INSERT INTO token (hash, kind, client_id, chain_id, expires_at)"
-                " VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO token (hash, kind, client_id, chain_id, expires_at,"
+                " chain_ends_at) VALUES (?, ?, ?, ?, ?, ?)",
                 [
-                    (_sha256(token), kind, row["client_id"], row["chain_id"], now + ttl)
+                    (
+                        _sha256(token),
+                        kind,
+                        row["client_id"],
+                        row["chain_id"],
+                        min(now + ttl, chain_ends_at),
+                        chain_ends_at,
+                    )
                     for token, kind, ttl in (
                         (pair.access, "access", ACCESS_TTL_S),
                         (pair.refresh, "refresh", REFRESH_TTL_S),
@@ -357,14 +389,19 @@ class Store:
 
     def remember_mark(self, event_id: int) -> None:
         with self._transaction() as db:
-            db.execute("INSERT OR IGNORE INTO own_mark VALUES (?)", (event_id,))
+            db.execute(
+                "INSERT OR IGNORE INTO own_mark (event_id) VALUES (?)", (event_id,)
+            )
 
     def last_mark(self) -> int | None:
         """The newest mark made here and not taken back yet."""
         with self._transaction() as db:
-            (event_id,) = db.execute("SELECT max(event_id) FROM own_mark").fetchone()
+            (event_id,) = db.execute(
+                "SELECT max(event_id) FROM own_mark WHERE undone = 0"
+            ).fetchone()
         return None if event_id is None else int(event_id)
 
-    def forget_mark(self, event_id: int) -> None:
+    def mark_undone(self, event_id: int) -> None:
+        """Keep the row: a repeat of its key would otherwise make it the last again."""
         with self._transaction() as db:
-            db.execute("DELETE FROM own_mark WHERE event_id = ?", (event_id,))
+            db.execute("UPDATE own_mark SET undone = 1 WHERE event_id = ?", (event_id,))

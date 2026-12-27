@@ -78,8 +78,7 @@ WRITES: dict[str, dict[str, Any]] = {
     },
     "etch_workout_status": {"date": DAY, "status": "done", "done_sets": [3]},
 }
-# What #325 answers when an open complaint closes a movement: the area comes from
-# the catalogue of exercises, the words of the complaint stay in the backend.
+# What #325 answers when an open complaint closes a movement: it names the area.
 CLOSED_BY_COMPLAINT = (
     "открытая жалоба на область «плечо»: подтягивания нагружает её, "
     "вернётся после закрытия жалобы"
@@ -103,9 +102,9 @@ async def test_the_tools_and_their_hints(etch: Etch) -> None:
     }
     assert {hints[name] for name in READS} == {(True, False, True)}
     assert {name: hints[name] for name in WRITES} == {
-        # Adds a record; the key makes a repeat the same record.
-        "etch_mark_habit": (False, False, True),
-        # The rest replace or take back something that was there.
+        # Every one of them can replace or take back something that was there: a
+        # `set_value` button overwrites the value of the day.
+        "etch_mark_habit": (False, True, True),
         "etch_undo_mark": (False, True, True),
         "etch_mark_plan_item": (False, True, True),
         "etch_workout_propose": (False, True, False),
@@ -248,6 +247,46 @@ async def test_habits_hide_the_numbers_of_a_dose(etch: Etch) -> None:
     assert streaks["Сладкое"]["last_relapse_date"] == "2026-12-20"
 
 
+@pytest.mark.parametrize(
+    ("label", "unit", "shown"),
+    [
+        ("Бег", "км", True),
+        ("Омега", "шт", False),
+        ("Омега", "капс.", False),
+        ("Омега", "м\u200bг", False),
+        ("Омега", "по 400 мг", False),
+        ("Омега", "незнакомая единица", False),
+        # The label already says how much one press is.
+        ("Омега 400 мг", "раз", False),
+    ],
+)
+async def test_a_button_number_leaves_only_with_a_unit_known_to_be_harmless(
+    etch: Etch, backend: FakeBackend, label: str, unit: str, shown: bool
+) -> None:
+    row = {**payloads.quick_marks()[0], "label": label, "unit_label": unit}
+    backend.answers["GET /quick-marks"] = (200, [row])
+
+    (button,) = (await etch.ok("etch_habits"))["buttons"]
+
+    assert (button["unit_label"] == unit) is shown
+    assert (button["step"] is not None) is shown
+    assert (button["today_total"] is not None) is shown
+    assert "400" not in json.dumps(button)
+
+
+async def test_the_code_of_a_plan_item_is_a_text_of_the_owner(
+    etch: Etch, backend: FakeBackend
+) -> None:
+    day = payloads.day()
+    day["plan"]["sections"][0]["items"][0]["code"] = "Магний 400\u200b мг"
+    backend.answers["GET /day"] = (200, day)
+
+    answer = await etch.ok("etch_today")
+
+    task = answer["plan"]["sections"][0]["items"][0]
+    assert task["code"] == f"Магний {HIDDEN_DOSE}"
+
+
 async def test_habits_cost_the_same_calls_with_many_buttons(
     etch: Etch, backend: FakeBackend
 ) -> None:
@@ -371,6 +410,26 @@ async def test_only_the_last_own_mark_can_be_taken_back(
     assert undone["event_id"] == last
     assert backend.writes[-1].path == f"/quick-marks/events/{last}/undo"
     await etch.refused("etch_undo_mark", event_id=last)
+
+
+async def test_a_repeated_key_does_not_revive_a_mark_taken_back(etch: Etch) -> None:
+    """The backend answers a known key with the old event, undone or not."""
+    earlier, taken_back = str(uuid4()), str(uuid4())
+    marks = {
+        key: (await etch.ok("etch_mark_habit", quick_mark_id=1, idempotency_key=key))[
+            "event_id"
+        ]
+        for key in (earlier, taken_back)
+    }
+    await etch.ok("etch_undo_mark", event_id=marks[taken_back])
+
+    again = await etch.ok(
+        "etch_mark_habit", quick_mark_id=1, idempotency_key=taken_back
+    )
+
+    assert (again["event_id"], again["replayed"]) == (marks[taken_back], True)
+    await etch.refused("etch_undo_mark", event_id=marks[taken_back])
+    await etch.ok("etch_undo_mark", event_id=marks[earlier])
 
 
 async def test_marking_a_plan_item_keeps_the_note_of_the_owner(
@@ -523,18 +582,56 @@ async def test_only_done_takes_sets(
         ),
     ],
 )
-async def test_a_movement_closed_by_a_complaint_is_named_in_the_words_of_etch(
+async def test_a_movement_closed_by_a_complaint_does_not_name_the_complaint(
     etch: Etch, backend: FakeBackend, call: str, arguments: dict[str, Any]
 ) -> None:
     tool = "etch_workout_set" if call.startswith("PUT") else "etch_workout_status"
     backend.answers[call] = (422, {"detail": CLOSED_BY_COMPLAINT})
-    assert CLOSED_BY_COMPLAINT in await etch.refused(tool, **arguments)
 
-    # A validation error of the framework is a list that repeats the input.
-    backend.answers[call] = (422, {"detail": [{"input": payloads.LEAK}]})
     said = await etch.refused(tool, **arguments)
-    assert payloads.LEAK not in said
-    assert "Etch" in said
+
+    assert "плечо" not in said
+    assert "жалоб" not in said
+    # What to do next is said in the words of this service.
+    assert "allowed_exercises" in said
+
+
+async def test_a_workout_that_is_done_is_not_replaced(
+    etch: Etch, backend: FakeBackend, journal: Callable[[], list[dict[str, Any]]]
+) -> None:
+    """The backend would drop the sets of the closed workout with the old plan."""
+    backend.plan = payloads.workout_plan(status="done")
+
+    said = await etch.refused("etch_workout_set", **WRITES["etch_workout_set"])
+
+    assert "уже закрыта" in said
+    assert backend.writes == []
+    assert [line["outcome"] for line in journal()] == []
+
+
+async def test_a_workout_closed_in_between_is_refused_in_the_same_words(
+    etch: Etch, backend: FakeBackend
+) -> None:
+    backend.answers[f"PUT /training/plan/{DAY}"] = (409, {"detail": payloads.LEAK})
+    raced = await etch.refused("etch_workout_set", **WRITES["etch_workout_set"])
+    backend.answers.clear()
+    backend.plan = payloads.workout_plan(status="done")
+
+    assert raced == await etch.refused("etch_workout_set", **WRITES["etch_workout_set"])
+
+
+@pytest.mark.parametrize("status", [None, "proposed", "accepted", "skipped"])
+async def test_any_other_plan_is_replaced(
+    etch: Etch, backend: FakeBackend, status: str | None
+) -> None:
+    if status is None:
+        backend.plan = None
+    else:
+        backend.plan = payloads.workout_plan(status=status)
+
+    await etch.ok("etch_workout_set", **WRITES["etch_workout_set"])
+
+    assert [one.method for one in backend.writes] == ["PUT"]
 
 
 @pytest.mark.parametrize(

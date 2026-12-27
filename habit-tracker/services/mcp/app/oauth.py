@@ -113,6 +113,13 @@ class OwnerAuthProvider(
         self._issuer = issuer
         self._resource = resource
 
+    def is_own_resource(self, resource: str) -> bool:
+        return resource.rstrip("/") == self._resource
+
+    async def has_signed_in(self, client_id: str) -> bool:
+        """Whether the owner has ever let this client in with the password."""
+        return await to_thread.run_sync(self._store.has_signed_in, client_id)
+
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
         client = await to_thread.run_sync(self._store.client, client_id)
         if client is None:
@@ -138,7 +145,10 @@ class OwnerAuthProvider(
         client_info.client_secret_expires_at = None
         client_info.grant_types = list(GRANT_TYPES)
         client_info.scope = SCOPE
-        name = clean_text(client_info.client_name or "", limit=MAX_CLIENT_NAME)
+        # Cut first: whoever registers has shown nothing yet, not even a password,
+        # and should not make the service work through a name of any length.
+        sent = (client_info.client_name or "")[:MAX_CLIENT_NAME]
+        name = clean_text(sent, limit=MAX_CLIENT_NAME)
         await to_thread.run_sync(
             self._store.add_client,
             Client(client_info.client_id, name or UNNAMED_CLIENT, uris),
@@ -149,7 +159,7 @@ class OwnerAuthProvider(
     ) -> str:
         if CODE_CHALLENGE.fullmatch(params.code_challenge) is None:
             raise AuthorizeError("invalid_request", "code_challenge must be S256")
-        if (params.resource or self._resource).rstrip("/") != self._resource:
+        if not self.is_own_resource(params.resource or self._resource):
             raise AuthorizeError("invalid_target", "unknown resource")
         if len(params.state or "") > MAX_STATE:
             raise AuthorizeError("invalid_request", "state is too long")

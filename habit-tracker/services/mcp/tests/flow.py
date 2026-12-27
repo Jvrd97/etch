@@ -32,8 +32,15 @@ class Tokens:
     refresh: str
 
 
+def _from(address: str | None) -> dict[str, str]:
+    return {} if address is None else {"x-forwarded-for": address}
+
+
 async def register(
-    client: httpx2.AsyncClient, *redirect_uris: str, **over: Any
+    client: httpx2.AsyncClient,
+    *redirect_uris: str,
+    address: str | None = None,
+    **over: Any,
 ) -> httpx2.Response:
     body = {
         "client_name": "Claude",
@@ -43,17 +50,23 @@ async def register(
         "token_endpoint_auth_method": "none",
         **over,
     }
-    return await client.post("/register", json=body)
+    return await client.post("/register", json=body, headers=_from(address))
 
 
-async def client_id_for(client: httpx2.AsyncClient, *redirect_uris: str) -> str:
-    answer = await register(client, *redirect_uris)
+async def client_id_for(
+    client: httpx2.AsyncClient, *redirect_uris: str, address: str | None = None
+) -> str:
+    answer = await register(client, *redirect_uris, address=address)
     assert answer.status_code == 201, answer.text
     return str(answer.json()["client_id"])
 
 
 async def authorize(
-    client: httpx2.AsyncClient, client_id: str, **over: str | None
+    client: httpx2.AsyncClient,
+    client_id: str,
+    *,
+    address: str | None = None,
+    **over: str | None,
 ) -> httpx2.Response:
     params = {
         "response_type": "code",
@@ -66,7 +79,9 @@ async def authorize(
         **over,
     }
     return await client.get(
-        "/authorize", params={k: v for k, v in params.items() if v is not None}
+        "/authorize",
+        params={k: v for k, v in params.items() if v is not None},
+        headers=_from(address),
     )
 
 
@@ -84,7 +99,11 @@ async def open_login(
 ) -> LoginForm:
     answer = await authorize(client, client_id, redirect_uri=redirect_uri)
     assert answer.status_code == 302, answer.text
-    page = await client.get(answer.headers["location"])
+    return await open_login_at(client, answer.headers["location"])
+
+
+async def open_login_at(client: httpx2.AsyncClient, address: str) -> LoginForm:
+    page = await client.get(address)
     assert page.status_code == 200, page.text
     fields = dict(re.findall(r'name="(request|csrf)" value="([^"]+)"', page.text))
     return LoginForm(
@@ -140,7 +159,7 @@ async def exchange(
 
 
 async def refresh(
-    client: httpx2.AsyncClient, client_id: str, token: str
+    client: httpx2.AsyncClient, client_id: str, token: str, **over: str
 ) -> httpx2.Response:
     return await client.post(
         "/token",
@@ -148,6 +167,7 @@ async def refresh(
             "grant_type": "refresh_token",
             "client_id": client_id,
             "refresh_token": token,
+            **over,
         },
     )
 

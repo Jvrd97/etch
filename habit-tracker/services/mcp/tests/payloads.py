@@ -650,7 +650,7 @@ def workout_plan(**over: Any) -> dict[str, Any]:
                 "sets": 3,
                 "reps": "6-8",
                 "weight_kg": 40.0,
-                "note": None,
+                "note": f"беречь поясницу {LEAK}",
                 "done_sets": 0,
             }
         ],

@@ -1,5 +1,5 @@
 # [review:need-review] PHASE-03/326
-# summary: the OAuth perimeter over HTTP — discovery, registration, PKCE, redirect allowlist, one-time codes, refresh rotation with reuse detection, revocation, and a database without a single usable token
+# summary: the OAuth perimeter over HTTP — discovery, registration, PKCE, redirect allowlist, one-time codes, refresh rotation with reuse detection and an end to every chain, a foreign resource, revocation, limits on registering and asking to sign in, and a database without a single usable token
 from __future__ import annotations
 
 import sqlite3
@@ -9,10 +9,20 @@ import httpx2
 import pytest
 from pydantic import SecretStr
 
+from app.auth_routes import REQUESTS_PER_SOURCE, WINDOW_S
 from app.config import Settings
 from app.main import create_app
+from app.oauth import MAX_REDIRECT_URIS, MAX_STATE
 from app.password import hash_password
-from app.store import ACCESS_TTL_S, CODE_TTL_S, REFRESH_TTL_S
+from app.store import (
+    ACCESS_TTL_S,
+    CHAIN_TTL_S,
+    CODE_TTL_S,
+    LOGIN_TTL_S,
+    MAX_WAITING,
+    REFRESH_TTL_S,
+    WAITING_CLIENT_TTL_S,
+)
 from tests.conftest import PUBLIC_URL, Clock, running
 from tests.fake_backend import FakeBackend
 from tests.flow import (
@@ -27,6 +37,7 @@ from tests.flow import (
     code_for,
     exchange,
     open_login,
+    open_login_at,
     ping,
     refresh,
     register,
@@ -164,6 +175,7 @@ async def test_loopback_matches_on_any_port_but_not_on_another_host(
         ({"code_challenge_method": "plain"}, "invalid_request"),
         ({"resource": "https://other.example/mcp"}, "invalid_target"),
         ({"scope": "etch admin"}, "invalid_scope"),
+        ({"state": "s" * (MAX_STATE + 1)}, "invalid_request"),
     ],
 )
 async def test_a_bad_authorization_request_never_reaches_the_login_page(
@@ -176,6 +188,24 @@ async def test_a_bad_authorization_request_never_reaches_the_login_page(
     assert params["error"] == error
     assert params["iss"] == PUBLIC_URL
     assert "code" not in params
+
+
+async def test_the_longest_state_comes_back_whole(client: httpx2.AsyncClient) -> None:
+    longest = "s" * MAX_STATE
+
+    answer = await authorize(client, await client_id_for(client), state=longest)
+    form = await open_login_at(client, answer.headers["location"])
+
+    assert callback_params(await submit(client, form))["state"] == longest
+
+
+async def test_a_client_registers_only_so_many_addresses(
+    client: httpx2.AsyncClient,
+) -> None:
+    ports = [f"http://localhost:{3000 + n}/callback" for n in range(MAX_REDIRECT_URIS)]
+
+    assert (await register(client, *ports)).status_code == 201
+    assert (await register(client, *ports, HOSTED)).status_code == 400
 
 
 async def test_a_code_needs_its_verifier(client: httpx2.AsyncClient) -> None:
@@ -267,6 +297,51 @@ async def test_a_refresh_token_belongs_to_its_client_and_expires(
     assert late.json()["error"] == "invalid_grant"
 
 
+async def test_refreshing_does_not_keep_a_chain_alive_for_ever(
+    client: httpx2.AsyncClient, clock: Clock
+) -> None:
+    """The password is asked for again even if the client refreshes every day."""
+    tokens = await sign_in(client)
+    started, access, token = clock.now, tokens.access, tokens.refresh
+    step = REFRESH_TTL_S - 1
+
+    while clock.now + step < started + CHAIN_TTL_S:
+        clock.advance(step)
+        answer = await refresh(client, tokens.client_id, token)
+        assert answer.status_code == 200, answer.text
+        access, token = answer.json()["access_token"], answer.json()["refresh_token"]
+    clock.now = started + CHAIN_TTL_S - 1
+    last = (await refresh(client, tokens.client_id, token)).json()
+    access, token = last["access_token"], last["refresh_token"]
+    assert (await ping(client, access)).status_code == 200
+    clock.advance(2)
+
+    assert (await ping(client, access)).status_code == 401
+    ended = await refresh(client, tokens.client_id, token)
+    assert ended.json()["error"] == "invalid_grant"
+
+
+async def test_a_token_is_not_given_for_another_resource(
+    client: httpx2.AsyncClient,
+) -> None:
+    client_id = await client_id_for(client)
+    code = await code_for(client, client_id)
+    foreign = "https://other.example/mcp"
+
+    refused = await exchange(client, client_id, code, resource=foreign)
+
+    assert refused.status_code == 400
+    assert refused.json()["error"] == "invalid_target"
+    assert refused.headers["cache-control"] == "no-store"
+    # The code was not spent on it.
+    issued = await exchange(client, client_id, code, resource=f"{RESOURCE}/")
+    assert issued.status_code == 200
+    token = issued.json()["refresh_token"]
+    again = await refresh(client, client_id, token, resource=foreign)
+    assert again.json()["error"] == "invalid_target"
+    assert (await refresh(client, client_id, token)).status_code == 200
+
+
 @pytest.mark.parametrize("kind", ["access", "refresh"])
 async def test_revoking_either_token_ends_the_chain(
     client: httpx2.AsyncClient, kind: str
@@ -346,22 +421,171 @@ async def test_tokens_survive_a_restart_but_not_a_new_password(
         assert dead.status_code == 400
 
 
-async def test_a_flood_of_registrations_stays_bounded_and_spares_the_owner(
-    client: httpx2.AsyncClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
+async def test_a_login_request_waits_ten_minutes(
+    client: httpx2.AsyncClient, clock: Clock
 ) -> None:
-    monkeypatch.setattr("app.store.MAX_WAITING", 5)
-    tokens = await sign_in(client)
+    form = await open_login(client, await client_id_for(client))
+    assert LOGIN_TTL_S == 600
 
-    for _ in range(20):
-        flooding = await client_id_for(client)
-        await authorize(client, flooding)
+    clock.advance(LOGIN_TTL_S - 1)
+    assert (await client.get(form.url)).status_code == 200
+    clock.advance(2)
+
+    assert (await client.get(form.url)).status_code == 400
+    late = await submit(client, form)
+    assert late.status_code == 400
+    assert "location" not in late.headers
+
+
+async def test_a_client_nobody_let_in_is_forgotten_in_a_day_and_another_is_not(
+    client: httpx2.AsyncClient, clock: Clock
+) -> None:
+    waiting = await client_id_for(client)
+    known = (await sign_in(client)).client_id
+    assert WAITING_CLIENT_TTL_S == 24 * 60 * 60
+
+    clock.advance(WAITING_CLIENT_TTL_S + 1)
+    await client_id_for(client)
+
+    assert (await authorize(client, waiting)).status_code == 400
+    assert (await authorize(client, known)).status_code == 302
+
+
+async def test_registering_from_one_address_is_limited(
+    client: httpx2.AsyncClient, clock: Clock
+) -> None:
+    for _ in range(REQUESTS_PER_SOURCE):
+        assert (await register(client)).status_code == 201
+
+    refused = await register(client)
+
+    assert refused.status_code == 429
+    assert int(refused.headers["retry-after"]) > 0
+    # What the client typed in front of the proxy's own entry does not count.
+    forged = await register(client, address="198.51.100.1, 127.0.0.1")
+    assert forged.status_code == 429
+    assert (await register(client, address="198.51.100.1")).status_code == 201
+    clock.advance(WINDOW_S + 1)
+    assert (await register(client)).status_code == 201
+
+
+async def test_asking_to_sign_in_from_one_address_is_limited(
+    client: httpx2.AsyncClient,
+) -> None:
+    client_id = await client_id_for(client)
+    for _ in range(REQUESTS_PER_SOURCE):
+        assert (await authorize(client, client_id)).status_code == 302
+
+    refused = await authorize(client, client_id)
+
+    # A person sees this one, so it is a page and not a line of JSON.
+    assert refused.status_code == 429
+    assert refused.headers["content-type"].startswith("text/html")
+    assert int(refused.headers["retry-after"]) > 0
+    elsewhere = await authorize(client, client_id, address="198.51.100.1")
+    assert elsewhere.status_code == 302
+
+
+async def test_a_flood_from_many_addresses_leaves_every_sign_in_alone(
+    settings: Settings, backend: FakeBackend, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    room = 5
+    monkeypatch.setattr("app.store.MAX_WAITING", room)
+    monkeypatch.setattr("app.auth_routes.MAX_WAITING", room)
+    transport = httpx2.ASGITransport(app=backend.app)
+    async with running(create_app(settings, backend_transport=transport)) as client:
+        known = await sign_in(client)
+        under_way = await open_login(client, await client_id_for(client))
+        answers = []
+        for number in range(40):
+            address = f"198.51.100.{number}"
+            answers.append((await register(client, address=address)).status_code)
+            await authorize(client, known.client_id, address=address)
+            await client.get(
+                "/authorize?client_id=made-up", headers={"x-forwarded-for": address}
+            )
+
+        assert set(answers) == {201, 429}
+        # The one who was about to type the password, and the one already inside.
+        assert (await submit(client, under_way)).status_code == 303
+        renewed = await refresh(client, known.client_id, known.refresh)
+        assert renewed.status_code == 200
 
     with sqlite3.connect(settings.db_path) as raw:
         (clients,) = raw.execute("SELECT count(*) FROM client").fetchone()
         (requests,) = raw.execute("SELECT count(*) FROM login_request").fetchone()
-    assert clients <= 6
-    assert requests <= 5
-    assert (await refresh(client, tokens.client_id, tokens.refresh)).status_code == 200
+    assert clients <= room + 2
+    assert requests <= room + 1
+
+
+async def test_a_client_already_let_in_can_sign_in_again_during_a_flood(
+    settings: Settings, backend: FakeBackend, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.auth_routes.MAX_WAITING", 5)
+    transport = httpx2.ASGITransport(app=backend.app)
+    async with running(create_app(settings, backend_transport=transport)) as client:
+        known = await sign_in(client)
+        newcomer = await client_id_for(client)
+        flood = [
+            await authorize(client, newcomer, address=f"198.51.100.{number}")
+            for number in range(10)
+        ]
+        assert flood[-1].status_code == 429
+
+        assert (await authorize(client, known.client_id)).status_code == 302
+
+
+def test_the_store_never_pushes_out_a_client_who_was_let_in(tmp_path: Path) -> None:
+    from app.store import Client, Store
+
+    store = Store(tmp_path / "mcp.db")
+
+    def ask(client_id: str, secret: str) -> None:
+        store.add_login_request(
+            secret,
+            client_id=client_id,
+            redirect_uri=HOSTED,
+            redirect_uri_explicit=True,
+            code_challenge=CHALLENGE,
+            state=None,
+        )
+
+    store.add_client(Client("known", "Claude", (HOSTED,)))
+    ask("known", "first")
+    assert store.take_login_request("first", "code") is not None
+    ask("known", "second")
+    for number in range(MAX_WAITING + 1):
+        store.add_client(Client(str(number), "flood", (HOSTED,)))
+        ask(str(number), f"secret-{number}")
+
+    assert store.client("known") is not None
+    assert store.login_request("second") is not None
+    assert store.client("0") is None
+    assert store.client(str(MAX_WAITING)) is not None
+    store.close()
+
+
+def test_one_client_cannot_pile_up_login_requests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.store import Client, Store
+
+    monkeypatch.setattr("app.store.MAX_WAITING", 3)
+    store = Store(tmp_path / "mcp.db")
+    store.add_client(Client("waiting", "Claude", (HOSTED,)))
+    for number in range(5):
+        store.add_login_request(
+            f"secret-{number}",
+            client_id="waiting",
+            redirect_uri=HOSTED,
+            redirect_uri_explicit=True,
+            code_challenge=CHALLENGE,
+            state=None,
+        )
+
+    kept = [store.login_request(f"secret-{n}") is not None for n in range(5)]
+    assert kept == [False, False, True, True, True]
+    store.close()
 
 
 @pytest.mark.parametrize("host", ["evil.example", "127.0.0.1:8826", "localhost"])

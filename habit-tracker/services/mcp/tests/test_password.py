@@ -1,12 +1,18 @@
 # [review:need-review] PHASE-03/326
-# summary: the owner's password hash — verifies the right password only, survives a .env file, refuses a weakened or broken string, treats composed and decomposed letters alike
+# summary: the owner's password hash — verifies the right password only, survives a .env file, refuses a weakened or broken string, treats composed and decomposed letters alike, does not work through a text of any length
 from __future__ import annotations
 
+import time
 import unicodedata
 
 import pytest
 
-from app.password import MIN_PASSWORD_LENGTH, PasswordHash, hash_password
+from app.password import (
+    MAX_PASSWORD_LENGTH,
+    MIN_PASSWORD_LENGTH,
+    PasswordHash,
+    hash_password,
+)
 
 
 def test_only_the_right_password_verifies() -> None:
@@ -59,3 +65,18 @@ def test_a_broken_hash_is_refused_without_repeating_it(broken: str) -> None:
 def test_a_short_password_is_refused() -> None:
     with pytest.raises(ValueError):
         hash_password("x" * (MIN_PASSWORD_LENGTH - 1))
+
+
+def test_a_text_instead_of_a_password_is_not_worked_through() -> None:
+    """Normalizing this one takes seconds and holds the whole process meanwhile."""
+    text = "\u0315\u0316" * 60_000
+    stored = PasswordHash.parse(hash_password("correct horse battery"))
+
+    started = time.perf_counter()
+    assert not stored.verify(text)
+    with pytest.raises(ValueError):
+        hash_password(text)
+    assert time.perf_counter() - started < 0.5
+
+    longest = "x" * MAX_PASSWORD_LENGTH
+    assert PasswordHash.parse(hash_password(longest)).verify(longest)

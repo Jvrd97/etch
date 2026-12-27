@@ -1,5 +1,5 @@
 # [review:need-review] PHASE-03/326
-# summary: the owner's password — a scrypt hash in a one-line format that survives a compose .env file, its verification, and `python -m app.password`, which asks for the password and prints the hash
+# summary: the owner's password — a scrypt hash in a one-line format that survives a compose .env file, its verification with a cap on the length, and `python -m app.password`, which asks for the password and prints the hash
 """
 The one password of the service and the hash it is stored as.
 
@@ -26,6 +26,9 @@ PARALLELISM = 3
 SALT_BYTES = 16
 KEY_BYTES = 32
 MIN_PASSWORD_LENGTH = 12
+# Normalizing sorts a run of combining marks by insertion, so a long enough text
+# instead of a password would hold the whole process for seconds.
+MAX_PASSWORD_LENGTH = 1024
 
 FORMAT_HINT = (
     "expected scrypt:n:r:p:salt:key as printed by `python -m app.password`, "
@@ -76,13 +79,17 @@ class PasswordHash:
 
     def verify(self, password: str) -> bool:
         """Slow by design: call it off the event loop."""
+        if len(password) > MAX_PASSWORD_LENGTH:
+            return False
         candidate = _derive(password, salt=self.salt, n=self.n, r=self.r, p=self.p)
         return hmac.compare_digest(candidate, self.key)
 
 
 def hash_password(password: str) -> str:
-    if len(password) < MIN_PASSWORD_LENGTH:
-        raise ValueError(f"at least {MIN_PASSWORD_LENGTH} characters")
+    if not MIN_PASSWORD_LENGTH <= len(password) <= MAX_PASSWORD_LENGTH:
+        raise ValueError(
+            f"from {MIN_PASSWORD_LENGTH} to {MAX_PASSWORD_LENGTH} characters"
+        )
     salt = secrets.token_bytes(SALT_BYTES)
     key = _derive(password, salt=salt, n=COST, r=BLOCK_SIZE, p=PARALLELISM)
     return f"{SCHEME}:{COST}:{BLOCK_SIZE}:{PARALLELISM}:{salt.hex()}:{key.hex()}"
@@ -95,7 +102,10 @@ def main() -> None:
     try:
         print(hash_password(password))
     except ValueError:
-        sys.exit(f"Слишком короткий пароль: нужно от {MIN_PASSWORD_LENGTH} знаков.")
+        sys.exit(
+            f"Пароль не подходит: нужно от {MIN_PASSWORD_LENGTH} "
+            f"до {MAX_PASSWORD_LENGTH} знаков."
+        )
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 # [review:need-review] PHASE-03/326
-# summary: the limiter of password attempts — per address and in total, window by window, with an IPv6 /64 counted as one address and the proxy header trusted only when told to
+# summary: the limiter of password attempts — per address and in total, window by window, with an IPv6 /64 counted as one address and the proxy header, in one line or several, trusted only when told to
 from __future__ import annotations
 
 from starlette.requests import Request
@@ -48,8 +48,8 @@ def test_a_successful_sign_in_clears_only_its_own_address() -> None:
     assert not limited.admit("b")
 
 
-def request_from(peer: str, forwarded: str | None = None) -> Request:
-    headers = [] if forwarded is None else [(b"x-forwarded-for", forwarded.encode())]
+def request_from(peer: str, *forwarded: str) -> Request:
+    headers = [(b"x-forwarded-for", one.encode()) for one in forwarded]
     return Request({"type": "http", "client": (peer, 1), "headers": headers})
 
 
@@ -63,6 +63,13 @@ def test_the_header_is_ignored_unless_the_proxy_is_trusted() -> None:
 def test_the_address_added_by_the_nearest_proxy_wins() -> None:
     """Everything to the left of it was typed by the client."""
     request = request_from("10.0.0.1", "1.1.1.1, 2.2.2.2, 203.0.113.5")
+
+    assert client_source(request, trust_proxy=True) == "203.0.113.5"
+
+
+def test_the_header_may_come_in_several_lines() -> None:
+    """A client that sends its own line must not decide by being the first."""
+    request = request_from("10.0.0.1", "1.1.1.1", "2.2.2.2, 203.0.113.5")
 
     assert client_source(request, trust_proxy=True) == "203.0.113.5"
 
