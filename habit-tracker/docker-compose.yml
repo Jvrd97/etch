@@ -1,4 +1,5 @@
-# [review:need-review] 205
+# [review:need-review] 205, PHASE-03/326
+# summary: PHASE-03/326 adds the optional `mcp` service (profile `mcp`), the one part of Etch meant to be reachable from the internet
 # summary: WEBAUTHN_RP_ID / WEBAUTHN_RP_NAME / WEBAUTHN_ORIGINS passed to the backend; the prod override merges this environment, so prod gets them too
 version: '3.8'
 
@@ -124,5 +125,27 @@ services:
       - /app/node_modules
       - /app/.next
 
+  # Etch as MCP tools for Claude (PHASE-03/326), started only with
+  # `--profile mcp`. It talks to the backend by its service name and has no
+  # database access; services/mcp/README.md describes the sign-in.
+  mcp:
+    profiles: ["mcp"]
+    build: ./services/mcp
+    depends_on:
+      - backend
+    environment:
+      MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-http://localhost:8826}
+      # Printed by `python -m app.password`. Empty and the container refuses to
+      # start with a message naming the variable.
+      MCP_OWNER_PASSWORD_HASH: ${MCP_OWNER_PASSWORD_HASH:-}
+      MCP_BACKEND_URL: http://backend:8000
+      MCP_BACKEND_API_KEY: ${API_KEY:-}
+    ports:
+      - "127.0.0.1:8826:8826"
+    volumes:
+      # Clients, hashes of tokens and the journal of writes.
+      - mcp_data:/data
+
 volumes:
   postgres_data:
+  mcp_data:

@@ -1,0 +1,47 @@
+# [review:need-review] PHASE-03/326
+# summary: uv project of the MCP service — its own dependency tree, because the backend is pinned to pydantic 2.5 and the MCP SDK needs 2.12+; ruff and mypy --strict configured like the backend
+[project]
+name = "etch-mcp"
+version = "1.0.0"
+description = "MCP access to Etch: OAuth sign-in for one owner, a fixed set of read and write tools"
+requires-python = ">=3.12"
+dependencies = [
+    # 2.x is the line under development, 1.x gets maintenance only. 2.4.1 rather
+    # than an earlier 2.x: before 2.4 the SDK's authorization server neither
+    # advertised public clients nor let them revoke a token, and Claude is one.
+    "mcp==2.4.1",
+    "pydantic>=2.12,<3",
+    "pydantic-settings>=2.10,<3",
+    # The HTTP client the SDK itself is built on; a second one would be a second
+    # set of timeouts and TLS defaults to keep in mind.
+    "httpx2>=2.10,<3",
+    "starlette>=1.0,<2",
+    "uvicorn>=0.35,<1",
+    "python-multipart>=0.0.20",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4,<10",
+    "pytest-asyncio>=1.1,<2",
+    "mypy>=1.18,<2",
+    "ruff>=0.14",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "--tb=short"
+filterwarnings = ["error"]

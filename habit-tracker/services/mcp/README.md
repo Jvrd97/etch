@@ -1,0 +1,143 @@
+# Etch MCP
+
+Сервис даёт Claude 13 инструментов поверх Etch: семь читают, шесть пишут. Он единственный виден из интернета; backend остаётся внутри Tailscale. Войти может только владелец, по отдельному паролю.
+
+## Что видно наружу
+
+| Инструмент | Что делает |
+|---|---|
+| `etch_today`, `etch_day` | план дня с отметками, якоря, счёт задач, итог |
+| `etch_week` | итоги недели и сравнение с прошлой |
+| `etch_habits` | кнопки привычек на день и серии |
+| `etch_health` | сон, показатели и тренировки за период до 31 дня |
+| `etch_summary` | баллы, серии и рекорды за неделю или месяц |
+| `etch_workout_get` | план тренировки, ограничения, разрешённые упражнения |
+| `etch_mark_habit` | отметить привычку; ключ идемпотентности обязателен |
+| `etch_undo_mark` | отменить последнюю отметку, сделанную отсюда |
+| `etch_mark_plan_item` | поставить пункту плана `done`, `failed` или `skipped` |
+| `etch_workout_propose` | попросить Etch предложить тренировку (до двух минут) |
+| `etch_workout_set` | записать план тренировки целиком |
+| `etch_workout_status` | принять, выполнить или пропустить тренировку |
+
+Удаления нет: так решил владелец.
+
+Наружу не уходят блокнот дня, заметки, чат с AI, добавки, тексты жалоб и дозы. Держат это три правила:
+
+- ответ собирается из полей, перечисленных в `app/views.py`; новое поле backend само наружу не попадёт;
+- доза внутри обычного текста («Магний 400 мг») заменяется на «[доза скрыта]», а число кнопки без единицы или с единицей дозы — на `null`;
+- текст ошибки backend не пересылается: в отказе тренировки он называет жалобу.
+
+Дозу без единицы («Магний 400» в названии пункта) сервис не распознаёт.
+
+`GET /day/{date}` в самом backend заводит строку дня, если её не было. Чтение дня через MCP делает то же.
+
+## Вход
+
+Claude регистрируется сам, открывает страницу `/login`, владелец вводит пароль. Access-токен живёт час, refresh — 30 дней и меняется при каждом использовании.
+
+- Адрес возврата — только `https://claude.ai/api/mcp/auth_callback`, `https://claude.com/api/mcp/auth_callback` и `http://localhost:<порт>/callback` или `http://127.0.0.1:<порт>/callback` для Claude Code.
+- Повтор старого refresh-токена или кода гасит всю цепочку токенов. Claude тогда попросит войти снова.
+- Пять неверных паролей с одного адреса или тридцать со всех закрывают вход на 15 минут. Под таким перебором не войдёт и владелец, но выданные токены работают. Счётчик живёт в памяти: перезапуск его обнуляет.
+- В SQLite лежат sha256 токенов, а не токены.
+
+**Выгнать всех:** смените `MCP_OWNER_PASSWORD_HASH` и перезапустите контейнер. Все токены перестанут действовать.
+
+## Настройки
+
+| Переменная | Значение |
+|---|---|
+| `MCP_OWNER_PASSWORD_HASH` | хэш пароля; без него сервис не стартует |
+| `MCP_BACKEND_API_KEY` | ключ backend; compose берёт его из `API_KEY` |
+| `MCP_PUBLIC_URL` | `https://etch-mcp.claudemods.space`, без пути; `http` разрешён только для localhost |
+| `MCP_BACKEND_URL` | адрес backend, в compose `http://backend:8000` |
+| `MCP_DB_PATH` | файл SQLite; рядом с ним лежит `journal.jsonl` |
+| `MCP_TRUST_PROXY` | `true` только за Caddy: адрес клиента берётся из `X-Forwarded-For` |
+
+Хэш пароля получает сам владелец. Команда дважды спросит пароль от 12 знаков и напечатает строку `scrypt:…`:
+
+```bash
+cd habit-tracker/services/mcp
+uv run python -m app.password
+```
+
+## Запуск на своей машине
+
+```bash
+cd habit-tracker/services/mcp
+uv sync
+export MCP_PUBLIC_URL=http://localhost:8826 MCP_BACKEND_URL=http://localhost:8000
+export MCP_OWNER_PASSWORD_HASH='scrypt:…' MCP_BACKEND_API_KEY='…'
+uv run python -m app
+```
+
+Проверка: `curl http://localhost:8826/healthz` отвечает `{"status":"ok"}`, а `curl -i -X POST http://localhost:8826/mcp` — 401 с заголовком `WWW-Authenticate`.
+
+Без настоящего backend его заменит поддельный из тестов: `uv run python -m tests.fake_backend 8827`, ключ — `backend-key-for-tests`.
+
+## Выкладка
+
+Сервис стоит за своим профилем `mcp`, поэтому `make up` и `make deploy` его не трогают.
+
+1. DNS: запись `A` для `etch-mcp.claudemods.space` на публичный адрес сервера.
+2. Получите хэш пароля командой выше и впишите в `habit-tracker/.env` на сервере строку `MCP_OWNER_PASSWORD_HASH=scrypt:…`. `API_KEY` там уже есть.
+3. Поднимите контейнер из `habit-tracker/`:
+
+```bash
+export GIT_SHA=$(git -C .. rev-parse HEAD)
+docker compose --profile web --profile mcp \
+  -f docker-compose.yml -f ../deploy/docker-compose.prod.yml \
+  up -d --build --no-deps mcp
+```
+
+4. Добавьте в Caddyfile сервера блок из `deploy/Caddyfile.etch-mcp`. Проверьте `caddy validate` и только потом перечитайте настройку: этот Caddy обслуживает и другие сайты.
+5. Проверка снаружи: `curl -i -X POST https://etch-mcp.claudemods.space/mcp` отвечает 401, и в `WWW-Authenticate` стоит `resource_metadata="https://etch-mcp.claudemods.space/.well-known/oauth-protected-resource/mcp"`.
+
+Порт 8826 опубликован только на `127.0.0.1`. Если сузить доступ в Caddy до адресов Anthropic, перестанут работать страница входа и Claude Code: они ходят с адреса владельца.
+
+## Подключение
+
+**claude.ai и приложения Claude.** Откройте https://claude.ai/customize/connectors → Add → Add custom connector. Адрес — `https://etch-mcp.claudemods.space/mcp`, вместе с `/mcp`. Client ID и Secret оставьте пустыми; если спросит способ, выберите Automatic registration (DCR). Откроется страница входа Etch: проверьте, что доступ получает `claude.ai`, и введите пароль.
+
+**Claude Code:**
+
+```bash
+claude mcp add --transport http etch https://etch-mcp.claudemods.space/mcp
+```
+
+Затем `/mcp` внутри Claude Code → `etch` → войти. Страница покажет, что доступ получает программа на этом компьютере.
+
+Разрешайте вход, только если сами начали подключение: ссылку на страницу входа может составить кто угодно.
+
+## Журнал записи
+
+Каждая запись оставляет строку в `/data/journal.jsonl`: время, инструмент, дата, id, исход. Значений, текстов и токенов там нет. `failed` значит, что подтверждения нет; при обрыве связи запись могла пройти.
+
+```bash
+docker compose --profile mcp exec mcp cat /data/journal.jsonl
+```
+
+## Требования, с которыми сверялись
+
+Прочитано 2026-12-27.
+
+| Документ | Что из него взято |
+|---|---|
+| [Authentication for connectors](https://claude.com/docs/connectors/building/authentication) | регистрация DCR, PKCE S256, адрес возврата хостовых приложений, `resource` равен введённому адресу, 401 с `resource_metadata`, `invalid_grant` при мёртвом refresh |
+| [Client metadata Claude Code](https://claude.ai/oauth/claude-code-client-metadata) | адреса возврата `localhost` и `127.0.0.1`, публичный клиент |
+| [Lazy authentication](https://claude.com/docs/connectors/building/lazy-authentication) | loopback сверяется без порта |
+| [Building connectors](https://claude.com/docs/connectors/building) | предел размера ответа, отсюда 31 день в `etch_health` |
+| [Add unlisted connectors](https://claude.com/docs/connectors/custom/add-unlisted) | шаги подключения |
+| [Claude Code MCP](https://code.claude.com/docs/en/mcp) | команда `claude mcp add`, проверка `iss` |
+| [MCP: Authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) | метаданные ресурса, токен привязан к адресу, `iss` в ответе |
+| [MCP: Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) | проверка `Origin`, 403 чужому |
+
+Спецификация 2026-07-28 называет DCR устаревающим и предпочитает Client ID Metadata Documents. Claude поддерживает оба способа; здесь сделан DCR, как решено в тикете.
+
+## Проверки
+
+```bash
+uv run ruff check app tests
+uv run ruff format --check app tests
+uv run mypy --strict app tests
+uv run pytest
+```
