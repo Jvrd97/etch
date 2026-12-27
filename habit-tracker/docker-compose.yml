@@ -1,5 +1,5 @@
 # [review:need-review] 205, PHASE-03/326
-# summary: PHASE-03/326 adds the optional `mcp` service (profile `mcp`), the one part of Etch meant to be reachable from the internet
+# summary: PHASE-03/326 adds the optional `mcp` service (profile `mcp`), the one part of Etch meant to be reachable from the internet, on a network of its own where the backend is and postgres is not
 # summary: WEBAUTHN_RP_ID / WEBAUTHN_RP_NAME / WEBAUTHN_ORIGINS passed to the backend; the prod override merges this environment, so prod gets them too
 version: '3.8'
 
@@ -25,6 +25,10 @@ services:
   backend:
     build: ./services/backend
     container_name: habit_backend
+    networks:
+      - default
+      # The one place where `mcp` can find it.
+      - mcp
     depends_on:
       postgres:
         condition: service_healthy
@@ -126,11 +130,14 @@ services:
       - /app/.next
 
   # Etch as MCP tools for Claude (PHASE-03/326), started only with
-  # `--profile mcp`. It talks to the backend by its service name and has no
-  # database access; services/mcp/README.md describes the sign-in.
+  # `--profile mcp`. It talks to the backend by its service name; postgres, the
+  # worker and the frontend stay on `default`, where this container is not.
+  # services/mcp/README.md describes the sign-in.
   mcp:
     profiles: ["mcp"]
     build: ./services/mcp
+    networks:
+      - mcp
     depends_on:
       - backend
     environment:
@@ -149,3 +156,7 @@ services:
 volumes:
   postgres_data:
   mcp_data:
+
+networks:
+  # Not `internal`: a container on such a network alone cannot publish its port.
+  mcp:
