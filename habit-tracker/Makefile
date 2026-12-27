@@ -141,3 +141,9 @@ dev-docker: ## Optional: the whole stack in docker (base compose, no prod overri
 .PHONY: ios-device
 ios-device: ## Build the iOS app and install it on a paired iPhone (IOS_DEVICE=<id>)
 	IOS_DEVICE='$(IOS_DEVICE)' IOS_BUNDLE_ID='$(IOS_BUNDLE_ID)' ios/scripts/install-device.sh
+
+# TestFlight upload under Alina Aulova's paid team with the App Store Connect API key;
+# the build number is a timestamp, so every run is a new build.
+.PHONY: ios-testflight
+ios-testflight: ## Archive the iOS app and upload it to TestFlight
+	IOS_BUNDLE_ID='$(IOS_BUNDLE_ID)' ios/scripts/testflight.sh
