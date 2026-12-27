@@ -486,6 +486,16 @@ async def test_asking_to_sign_in_from_one_address_is_limited(
     assert elsewhere.status_code == 302
 
 
+def test_the_window_outlives_a_login_request() -> None:
+    """
+    What is admitted within one window fits into the room of the store.
+
+    So a request can be pushed out only if it is older than the window. Were the
+    window shorter, that would be a sign-in still under way.
+    """
+    assert WINDOW_S > LOGIN_TTL_S
+
+
 async def test_a_flood_from_many_addresses_leaves_every_sign_in_alone(
     settings: Settings, backend: FakeBackend, monkeypatch: pytest.MonkeyPatch
 ) -> None:

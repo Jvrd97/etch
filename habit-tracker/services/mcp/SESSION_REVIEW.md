@@ -1,5 +1,16 @@
 # Session Review Log
 
+## 2026-12-27 — PHASE-03/326, круг 3: закрытая тренировка и маска доз
+
+9 файлов: 1 new, 8 mod.
+
+- `app/tools.py` — **mod**: `etch_workout_status` сначала читает план; поверх `done` не пишет ничего, повтор `done` с теми же подходами возвращает план.
+- `app/text.py` — **mod**: «миллиграм», «грам», «5 тыс.ед», «кап.», «М.Е.», «I.U.», «мгр» снова дозы; литры — разрешённая единица кнопки.
+- `app/views.py` — **mod**: код ограничения `complaint_unknown`.
+- `tests/test_dose_parity.py` — **new**: всё, что ловит `backend/app/llm/dose_guard.py`, ловится и здесь; тест читает сам модуль и его фразы.
+- `tests/test_text.py`, `tests/test_tools.py`, `tests/test_oauth.py` — **mod**: образцы, состояния закрытой тренировки, `WINDOW_S > LOGIN_TTL_S`.
+- `README.md`, `SESSION_REVIEW.md` — **mod**.
+
 ## 2026-12-27 — PHASE-03/326, круг 2: правки после ревью
 
 28 файлов: 5 new, 23 mod. Смотреть первыми `app/text.py`, `app/auth_routes.py` и `app/body.py`.

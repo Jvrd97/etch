@@ -251,6 +251,7 @@ async def test_habits_hide_the_numbers_of_a_dose(etch: Etch) -> None:
     ("label", "unit", "shown"),
     [
         ("Бег", "км", True),
+        ("Стакан воды", "л", True),
         ("Омега", "шт", False),
         ("Омега", "капс.", False),
         ("Омега", "м\u200bг", False),
@@ -342,6 +343,19 @@ async def test_a_gate_is_told_by_its_code_not_by_the_complaint(etch: Etch) -> No
     assert plan["gates"][0]["meaning"]
     assert plan["excluded"][0]["exercise"] == "подтягивания"
     assert workout["allowed_exercises"] == [{"name": "присед", "pattern": "legs"}]
+
+
+async def test_a_complaint_nobody_recognised_asks_the_person_to_look(
+    etch: Etch, backend: FakeBackend
+) -> None:
+    """Nothing was taken out of the plan because of it, and that must be said."""
+    unknown = {"code": "complaint_unknown", "reason": payloads.LEAK}
+    backend.plan = payloads.workout_plan(gates=[unknown])
+
+    (gate,) = (await etch.ok("etch_workout_get", date=DAY))["plan"]["gates"]
+
+    assert gate["code"] == "complaint_unknown"
+    assert "проверить план" in gate["meaning"]
 
 
 async def test_a_day_without_a_workout(etch: Etch, backend: FakeBackend) -> None:
@@ -607,6 +621,53 @@ async def test_a_workout_that_is_done_is_not_replaced(
     assert "уже закрыта" in said
     assert backend.writes == []
     assert [line["outcome"] for line in journal()] == []
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        {"status": "accepted"},
+        {"status": "skipped"},
+        {"status": "done", "done_sets": [1, 2]},
+        {"status": "done", "done_sets": [3, 1]},
+        {"status": "done", "done_sets": [3]},
+        {"status": "done", "all_as_planned": True},
+    ],
+)
+async def test_the_status_of_a_done_workout_does_not_change(
+    etch: Etch,
+    two_exercises: FakeBackend,
+    journal: Callable[[], list[dict[str, Any]]],
+    said: dict[str, Any],
+) -> None:
+    """`accepted` would open it to a new plan, `skipped` take it out of the day."""
+    assert two_exercises.plan is not None
+    two_exercises.plan["status"] = "done"
+    for exercise, count in zip(two_exercises.plan["exercises"], [3, 0], strict=True):
+        exercise["done_sets"] = count
+
+    answer = await etch.refused("etch_workout_status", date=DAY, **said)
+
+    assert "уже закрыта" in answer
+    assert two_exercises.writes == []
+    assert journal() == []
+
+
+@pytest.mark.parametrize("said", [{"done_sets": [3, 2]}, {"all_as_planned": True}])
+async def test_closing_a_workout_twice_with_the_same_sets_is_one_closing(
+    etch: Etch, two_exercises: FakeBackend, said: dict[str, Any]
+) -> None:
+    """The answer to the first call may have been lost on its way."""
+    assert two_exercises.plan is not None
+    two_exercises.plan["status"] = "done"
+    for exercise in two_exercises.plan["exercises"]:
+        exercise["done_sets"] = exercise["sets"]
+
+    again = await etch.ok("etch_workout_status", date=DAY, status="done", **said)
+
+    assert again["status"] == "done"
+    assert [one["done_sets"] for one in again["exercises"]] == [3, 2]
+    assert two_exercises.writes == []
 
 
 async def test_a_workout_closed_in_between_is_refused_in_the_same_words(

@@ -86,8 +86,8 @@ HOW_MANY_SETS = (
 SETS_ARE_FOR_DONE = "done_sets и all_as_planned передают только вместе со status=done."
 NO_WORKOUT = "В Etch нет плана тренировки на этот день."
 ALREADY_DONE = (
-    "Тренировка этого дня уже закрыта: новый план стёр бы сделанные подходы. "
-    "Изменить её может только человек в самом Etch."
+    "Тренировка этого дня уже закрыта. Отсюда её план, подходы и состояние не "
+    "меняются: это может сделать только человек в самом Etch."
 )
 # The refusal of the backend names the area of a complaint; this one does not.
 CLOSED_MOVEMENT = (
@@ -417,7 +417,8 @@ def _register_workouts(server: MCPServer, backend: Backend, journal: Journal) ->
         description=(
             "Принять план тренировки (accepted), закрыть её (done) или пропустить "
             "(skipped). Для done скажи, сколько подходов сделано: done_sets или "
-            "all_as_planned. Уже отмеченные подходы видны в etch_workout_get."
+            "all_as_planned. Уже отмеченные подходы видны в etch_workout_get. Закрытую "
+            "тренировку не меняет; повтор done с теми же подходами безопасен."
         ),
         annotations=REPLACES,
     )
@@ -443,13 +444,21 @@ def _register_workouts(server: MCPServer, backend: Backend, journal: Journal) ->
             is_nothing_done = done_sets is not None and not any(done_sets)
             if not is_said_once or is_nothing_done:
                 raise ToolError(HOW_MANY_SETS)
-            if all_as_planned:
-                plan = read(WorkoutView, await backend.get(path)).plan
-                if plan is None:
-                    raise ToolError(NO_WORKOUT)
-                done_sets = [one.sets for one in plan.exercises]
         elif done_sets is not None or all_as_planned:
             raise ToolError(SETS_ARE_FOR_DONE)
+
+        plan = read(WorkoutView, await backend.get(path)).plan
+        if plan is None:
+            raise ToolError(NO_WORKOUT)
+        if all_as_planned:
+            done_sets = [one.sets for one in plan.exercises]
+        if plan.status == DONE:
+            # Any other status would open the workout to a new plan or take it out
+            # of the day; the backend allows both. The same sets once more are a
+            # repeat of a call whose answer was lost.
+            if done_sets == [one.done_sets for one in plan.exercises]:
+                return plan
+            raise ToolError(ALREADY_DONE)
 
         async with journal.writing("etch_workout_status", on=date):
             if done_sets is not None:

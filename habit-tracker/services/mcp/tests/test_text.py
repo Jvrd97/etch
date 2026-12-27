@@ -64,6 +64,18 @@ BUDGET_S = 2.0
         "½ таблетки",
         "2 шт.",
         "5кМЕ",
+        "400 миллиграм",
+        "400 милиграм",
+        "5 грам",
+        "50 микрограм",
+        "5 тыс.ед",
+        "5 тыс.мл",
+        "5 тыс.капель",
+        "5 тысячмг",
+        "2 кап.",
+        "5000 М.Е.",
+        "5000 I.U.",
+        "400 мгр",
     ],
 )
 def test_a_dose_hides_every_number_of_the_line(dose: str) -> None:
@@ -87,6 +99,11 @@ def test_a_dose_hides_every_number_of_the_line(dose: str) -> None:
         "3 подхода по 12",
         "Две встречи и один звонок",
         "Прочитать 400–600 страниц",
+        "Повесить 3 грамоты",
+        "Две программы и 5 капитанов",
+        "Купить 5 кед",
+        "Одна таблетница на неделю",
+        "Выпить 2 л воды",
     ],
 )
 def test_an_ordinary_number_is_left_alone(text: str) -> None:
@@ -157,6 +174,17 @@ def test_a_cut_does_not_split_a_dose_from_its_unit() -> None:
         "[доза скрыта]",
         "[доза скрыта] ",
         "1 x ",
+        "5 тыс.",
+        "5тысячмг",
+        "грам",
+        "1грам",
+        "1 миллиграм ",
+        "2 кап.",
+        "1 М.",
+        "1 I.",
+        "1мгр",
+        "четвертиночками ",
+        "1,2000 ",
     ],
 )
 def test_no_input_makes_the_patterns_slow(seed: str) -> None:
@@ -186,6 +214,8 @@ def test_no_input_makes_the_patterns_slow(seed: str) -> None:
         ("км", True),
         ("шагов", True),
         ("h", True),
+        ("л", True),
+        ("литра", True),
         ("р\u200bаз", True),
         # Not on the list, whatever they are: a pill is counted in pieces too.
         ("мг", False),
