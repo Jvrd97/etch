@@ -1,10 +1,13 @@
-# [review:need-review] PHASE-03/92
+# [review:need-review] PHASE-03/92, PHASE-03/325
 # summary: the gates of `/train` — an open shoulder complaint takes pull-ups out of the offer and closing it puts them back, a heavy pattern trained yesterday is not offered today, sixteen sets close a pattern, two near-failure days soften the week and two skipped days cut the volume of the return
+# summary: PHASE-03/325 — the widened catalogue keeps the twelve old names, a reason names the area of the catalogue and never the words of the complaint, and a written name is matched through case, «ё» and an added detail
 """Гейты подбора: что убирается из предложения и по какой причине."""
 
 from datetime import date
 
+from app.models.training import PATTERNS
 from app.training.gates import (
+    CATALOGUE,
     GATE_COMPLAINT,
     GATE_HEAVY_48H,
     GATE_NEAR_FAILURE,
@@ -15,6 +18,7 @@ from app.training.gates import (
     RIR_RETURN,
     RIR_SOFT,
     WEEK_SETS_LIMIT,
+    complaint_reason,
     suggest,
 )
 from app.training.state import TrainingSnapshot, week_start
@@ -124,3 +128,63 @@ def test_every_exclusion_carries_the_gate_that_made_it() -> None:
     for one in offer.excluded:
         assert one.gate
         assert one.reason
+
+
+# --- the catalogue and the names (`#325`) ------------------------------------
+
+OLD_NAMES = {
+    "подтягивания",
+    "австралийские тяги",
+    "тяга гантели в наклоне",
+    "отжимания",
+    "жим гантелей стоя",
+    "отжимания на брусьях",
+    "присед",
+    "румынская тяга",
+    "болгарский сплит",
+    "планка",
+    "скручивания",
+    "ходьба или велосипед",
+}
+
+
+def test_the_catalogue_is_wide_and_keeps_the_old_names() -> None:
+    names = [one.name for one in CATALOGUE]
+
+    assert 25 <= len(names) <= 30
+    assert len(set(names)) == len(names)
+    assert OLD_NAMES <= set(names)
+    assert {one.pattern for one in CATALOGUE} == set(PATTERNS)
+
+
+def test_every_pattern_survives_any_single_complaint() -> None:
+    # A complaint takes movements out, not the whole training: whatever one area
+    # hurts, at least two movements are left to build a day from.
+    for area in {area for one in CATALOGUE for area in one.areas}:
+        offer = suggest(snapshot(open_complaints=(area,)))
+
+        assert len(offer.exercises) >= 2, area
+        assert offer.excluded, area
+
+
+def test_a_reason_names_the_area_and_not_the_words_of_the_complaint() -> None:
+    # The reason is stored with the plan and read by the MCP client, that is by
+    # a model; the sentence the person wrote stays in `body_complaint`.
+    offer = suggest(snapshot(open_complaints=("левое плечо, щёлкает после брусьев",)))
+
+    reasons = [one.reason for one in offer.excluded] + [g.reason for g in offer.gates]
+    assert reasons
+    assert all("плечо" in reason for reason in reasons)
+    assert not any("щёлкает" in reason or "левое" in reason for reason in reasons)
+
+
+def test_a_written_name_is_matched_through_case_and_an_added_detail() -> None:
+    hurt = ("левое плечо",)
+
+    assert complaint_reason("Подтягивания ", hurt) is not None
+    assert complaint_reason("подтягивания с весом", hurt) is not None
+    # «отжимания на брусьях» is a movement of its own, not a detail of «отжимания».
+    assert complaint_reason("отжимания на брусьях", hurt) is not None
+    assert complaint_reason("отжимания", hurt) is None
+    assert complaint_reason("бильярд", hurt) is None
+    assert complaint_reason("подтягивания", ()) is None

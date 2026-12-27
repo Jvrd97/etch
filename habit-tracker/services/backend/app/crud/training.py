@@ -1,5 +1,6 @@
-# [review:need-review] PHASE-03/92
+# [review:need-review] PHASE-03/92, PHASE-03/325
 # summary: training persistence — one row per date with what was planned, done, skipped and set aside as the minimum, the recompute that writes `training_state` as a snapshot and carries the authored progression through untouched, the complaints that gate a suggestion, and the personal records
+# summary: PHASE-03/325 — read_snapshot(), the same fold without the write, for a reader that must store nothing
 """
 Database access for training.
 
@@ -53,6 +54,7 @@ __all__ = [
     "list_complaints",
     "list_records",
     "list_training_days",
+    "read_snapshot",
     "recompute_state",
     "set_progression",
     "upsert_training_day",
@@ -277,6 +279,15 @@ async def set_progression(
     return row
 
 
+async def read_snapshot(db: AsyncSession, as_of: date) -> TrainingSnapshot:
+    """The state of the body as of `as_of`, folded from the rows and not stored."""
+    return recompute(
+        day_facts(await list_training_days(db)),
+        complaint_facts(await list_complaints(db)),
+        as_of,
+    )
+
+
 async def recompute_state(
     db: AsyncSession, as_of: date
 ) -> tuple[TrainingState, TrainingSnapshot]:
@@ -287,11 +298,7 @@ async def recompute_state(
     которых сам пересчёт не трогает, а единственная авторская колонка
     переносится как есть. Второй прогон подряд меняет только `recomputed_at`.
     """
-    snapshot = recompute(
-        day_facts(await list_training_days(db)),
-        complaint_facts(await list_complaints(db)),
-        as_of,
-    )
+    snapshot = await read_snapshot(db, as_of)
 
     row = await get_state(db)
     if row is None:

@@ -5,6 +5,8 @@
 # summary: re-export WebAuthnCredential, the passkey table
 # [review:need-review] PHASE-03/223
 # summary: re-export Supplement, SupplementIntake and SupplementIntakeKey, the supplement tables
+# [review:need-review] PHASE-03/325
+# summary: re-export WorkoutPlan, the training of a date
 from app.models.activity import (
     ActivityInterval,
     AgentHeartbeat,
@@ -66,6 +68,7 @@ from app.models.training import (
     PersonalRecord,
     TrainingDay,
     TrainingState,
+    WorkoutPlan,
 )
 from app.models.transcript import Transcript
 from app.models.week import Week, WeekReviewItem
@@ -144,5 +147,6 @@ __all__ = [
     "Week",
     "WeekReviewItem",
     "WorkInterval",
+    "WorkoutPlan",
     "WebAuthnCredential",
 ]

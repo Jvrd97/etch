@@ -3153,3 +3153,18 @@ ADR: `docs/PHASE-03/ADRs/in-review/ADR-0023-plan-line-writes-category-history.md
 Цена: на запись кнопки и галки — один лишний запрос (`SELECT pg_advisory_xact_lock`), на отмену — два (блокировка и перечитывание события); с данными не растёт. Нажатия одного дня одной категории идут по очереди, разные категории и дни друг друга не ждут. Срыв блокировку не берёт: он дописывает свою строку и ничего не читает перед записью.
 
 Круг 2 (PHASE-03/312): разбор дня больше не берёт блокировки дней по одной в порядке запроса — `lock_summary_days` в начале `apply_daily_summary` занимает дни всех категорий из metrics и checklist один раз, по возрастанию `category_id` (`entry_crud.lock_days`); два разбора `[A, B]` и `[B, A]` больше не ждут друг друга. Строка дня для метрики и текущие галки читаются уже под блокировкой: нажатие, закоммиченное, пока разбор ждал, не даёт второй строки и не перетирается. Карточка чата с планом дня занимает дни до записи плана. Отмена срыва без блокировки описана в docstring `undo_event`; docstring `lock_day` по-английски. Файлы: `app/crud/daily_summary.py`, `app/api/chat.py`, `app/crud/entry.py`, `app/crud/quick_mark.py`, `tests/test_quick_mark_concurrency.py`, `tests/test_chat_day_plan.py` — mod.
+
+## 2026-12-27 — PHASE-03/325: план тренировки на день — AI предлагает, человек принимает
+
+Тронуто 12 файлов бэкенда (6 `new`, 6 `mod`). Миграция `d5f7a9b1c3e6` (после `a2c4e6f8b0d3`), одна голова.
+
+- `alembic/versions/2026_12_27_1200-d5f7a9b1c3e6_workout_plan.py` — new: таблица `workout_plan`, строка на дату, FK на `day.date`.
+- `app/schemas/workout_plan.py` — new: типы контракта `/training/plan/{date}`.
+- `app/training/workout.py` — new: `WorkoutFacts` (цифры для модели, поля для жалобы нет) и `training_fact` (что `done` пишет в день).
+- `app/llm/workout_plan.py` — new: промпт, разбор ответа и отбор движений по списку гейтов; меньше двух — ошибка.
+- `app/crud/workout_plan.py` — new: сбор цифр за постоянное число запросов, блокировка даты, перенос статуса в `training_day`.
+- `tests/test_workout_plan.py` — new.
+- `app/api/training.py` — mod: пять ручек плана.
+- `app/training/gates.py` — mod: каталог 12 → 29 движений; причина гейта жалобы называет область каталога, а не слова жалобы (видно и в `GET /training/state`); `complaint_reason` для названия, которое написал человек.
+- `app/crud/training.py` — mod: `read_snapshot` — тот же снимок без записи.
+- `app/models/training.py`, `app/models/__init__.py`, `tests/test_training_gates.py` — mod.

@@ -1,5 +1,6 @@
-# [review:need-review] PHASE-03/92
+# [review:need-review] PHASE-03/92, PHASE-03/325
 # summary: the five gates of `/train` over the state snapshot — an open complaint takes out what loads that area, 48 hours guard a heavy pattern, two near-failure days cap the week's intensity, sixteen sets close a pattern and two skipped days cut the volume of the return — all decided without a database so the skill and the page answer the same thing
+# summary: PHASE-03/325 — the catalogue is 29 movements over all six patterns, a complaint's reason names the area of the catalogue instead of the words of the complaint, and complaint_reason() answers the same question for one name a person wrote
 """
 Гейты подбора тренировки, посчитанные над состоянием тела.
 
@@ -21,6 +22,10 @@
 «плечо ноет» попадают в тот же гейт без словаря синонимов. Закрытие жалобы
 возвращает движения тем же путём: снимок перестаёт называть область.
 
+**Причина называет область каталога, а не слова жалобы** (`#325`). Причина
+хранится вместе с планом дня и уходит наружу через MCP, то есть в модель, а
+текст жалобы модели не отдаётся.
+
 **Красный флаг сюда не помещается и не должен.** Ночная боль, слабость, потеря
 амплитуды, щелчок — это «к врачу», а не «замени упражнение», и решение о том,
 что это, принимает человек. Гейт умеет только снять нагрузку с области.
@@ -38,6 +43,7 @@ from app.models.training import (
     PATTERN_LEGS,
     PATTERN_PULL,
     PATTERN_PUSH,
+    PATTERN_RUN,
 )
 from app.training.state import TrainingSnapshot
 
@@ -60,6 +66,8 @@ __all__ = [
     "Excluded",
     "FiredGate",
     "Suggestion",
+    "complaint_reason",
+    "normal_name",
     "suggest",
 ]
 
@@ -114,22 +122,40 @@ class Exercise:
     areas: tuple[str, ...] = ()
 
 
-# Движения, которыми канон закрывает паттерны. Список тренировочный, а не
-# исчерпывающий: подбор упражнений моделью — вне этого среза, здесь нужен
-# набор, на котором гейты дают проверяемый ответ.
+# Движения, которыми канон закрывает паттерны, — и весь словарь, из которого
+# модель собирает план дня (`#325`): названия, которого здесь нет, в плане от
+# модели не будет. Движения подобраны так, чтобы жалоба на одну область не
+# закрывала целиком ни один паттерн, кроме бега.
 CATALOGUE: tuple[Exercise, ...] = (
-    Exercise("подтягивания", PATTERN_PULL, ("плечо",)),
+    Exercise("подтягивания", PATTERN_PULL, ("плечо", "локоть")),
+    Exercise("подтягивания обратным хватом", PATTERN_PULL, ("плечо", "локоть")),
     Exercise("австралийские тяги", PATTERN_PULL, ()),
     Exercise("тяга гантели в наклоне", PATTERN_PULL, ()),
-    Exercise("отжимания", PATTERN_PUSH, ()),
+    Exercise("тяга резинки к поясу", PATTERN_PULL, ()),
+    Exercise("сгибания рук с гантелями", PATTERN_PULL, ("локоть", "запястье")),
+    Exercise("отжимания", PATTERN_PUSH, ("запястье",)),
+    Exercise("отжимания с колен", PATTERN_PUSH, ("запястье",)),
+    Exercise("жим гантелей лёжа", PATTERN_PUSH, ("плечо",)),
     Exercise("жим гантелей стоя", PATTERN_PUSH, ("плечо",)),
-    Exercise("отжимания на брусьях", PATTERN_PUSH, ("плечо",)),
+    Exercise("отжимания на брусьях", PATTERN_PUSH, ("плечо", "локоть")),
+    Exercise("разгибания рук с резинкой", PATTERN_PUSH, ("локоть",)),
     Exercise("присед", PATTERN_LEGS, ("колено",)),
     Exercise("румынская тяга", PATTERN_LEGS, ("поясница",)),
     Exercise("болгарский сплит", PATTERN_LEGS, ("колено",)),
+    Exercise("выпады назад", PATTERN_LEGS, ("колено",)),
+    Exercise("ягодичный мост", PATTERN_LEGS, ()),
+    Exercise("подъёмы на носки", PATTERN_LEGS, ("голеностоп",)),
     Exercise("планка", PATTERN_CORE, ()),
-    Exercise("скручивания", PATTERN_CORE, ("поясница",)),
+    Exercise("боковая планка", PATTERN_CORE, ("плечо",)),
+    Exercise("скручивания", PATTERN_CORE, ("поясница", "шея")),
+    Exercise("мёртвый жук", PATTERN_CORE, ()),
+    Exercise("подъёмы ног в висе", PATTERN_CORE, ("плечо", "поясница")),
+    Exercise("лёгкий бег", PATTERN_RUN, ("колено", "голеностоп")),
+    Exercise("интервальный бег", PATTERN_RUN, ("колено", "голеностоп")),
     Exercise("ходьба или велосипед", PATTERN_CARDIO, ()),
+    Exercise("быстрая ходьба в горку", PATTERN_CARDIO, ("голеностоп",)),
+    Exercise("скакалка", PATTERN_CARDIO, ("колено", "голеностоп")),
+    Exercise("гребной тренажёр", PATTERN_CARDIO, ("поясница",)),
 )
 
 
@@ -168,18 +194,44 @@ class Suggestion:
     volume_factor: float
 
 
-def _complaint_hits(exercise: Exercise, complaint: str) -> bool:
-    """Whether an open complaint covers an area this movement loads."""
-    lowered = complaint.casefold()
-    return any(area.casefold() in lowered for area in exercise.areas)
-
-
 def _blocked_by_complaints(exercise: Exercise, complaints: Sequence[str]) -> str | None:
-    """The complaint that takes this movement out today, if any does."""
+    """
+    Why an open complaint takes this movement out today, or None if none does.
+
+    The sentence is built from the area code of the catalogue. The complaint's
+    own words stay in `body_complaint`: this reason is stored with the plan of
+    the day and is read by clients that hand it to a model.
+    """
     for complaint in complaints:
-        if _complaint_hits(exercise, complaint):
-            return complaint
+        lowered = complaint.casefold()
+        for area in exercise.areas:
+            if area.casefold() in lowered:
+                return (
+                    f"открытая жалоба на область «{area}»: {exercise.name} "
+                    "нагружает её, вернётся после закрытия жалобы"
+                )
     return None
+
+
+def normal_name(name: str) -> str:
+    """A movement's name for comparison: case, «ё» and spacing do not count."""
+    return " ".join(name.casefold().replace("ё", "е").split())
+
+
+def complaint_reason(name: str, complaints: Sequence[str]) -> str | None:
+    """
+    Why the movement a person wrote is closed by a complaint, or None if it is not.
+
+    A person writes «Подтягивания с весом», and the catalogue has «подтягивания»:
+    the longest catalogue name found inside the written one is the movement. A
+    name the catalogue does not know loads nothing this module can judge, and the
+    decision stays with the person.
+    """
+    written = normal_name(name)
+    known = [one for one in CATALOGUE if normal_name(one.name) in written]
+    if not known:
+        return None
+    return _blocked_by_complaints(max(known, key=lambda one: len(one.name)), complaints)
 
 
 def _heavy_recently(snapshot: TrainingSnapshot, pattern: str) -> bool:
@@ -219,16 +271,12 @@ def suggest(
     fired: set[str] = set()
 
     for exercise in catalogue:
-        complaint = _blocked_by_complaints(exercise, snapshot.open_complaints)
-        if complaint is not None:
-            reason = (
-                f"открытая жалоба «{complaint}»: {exercise.name} нагружает эту "
-                "область, вернётся после закрытия жалобы"
-            )
-            excluded.append(Excluded(exercise.name, GATE_COMPLAINT, reason))
+        closed = _blocked_by_complaints(exercise, snapshot.open_complaints)
+        if closed is not None:
+            excluded.append(Excluded(exercise.name, GATE_COMPLAINT, closed))
             if GATE_COMPLAINT not in fired:
                 fired.add(GATE_COMPLAINT)
-                gates.append(FiredGate(GATE_COMPLAINT, reason))
+                gates.append(FiredGate(GATE_COMPLAINT, closed))
             continue
 
         if _heavy_recently(snapshot, exercise.pattern):
